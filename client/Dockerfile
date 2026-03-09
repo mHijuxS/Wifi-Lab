@@ -10,6 +10,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     iputils-ping \
     curl \
     procps \
+    rfkill \
+    kmod \
     bash \
     && rm -rf /var/lib/apt/lists/*
 

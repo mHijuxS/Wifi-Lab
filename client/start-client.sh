@@ -1,5 +1,5 @@
 #!/bin/bash
-set -e
+# Do NOT use set -e — connect() returns non-zero on failure and we retry
 
 IFACE="wlan1"
 GATEWAY="10.0.0.1"
@@ -37,10 +37,17 @@ echo "[CLIENT] Configuring $IFACE..."
 # Kill any existing wpa_supplicant on this interface
 killall wpa_supplicant 2>/dev/null || true
 
+# Unblock rfkill
+rfkill unblock all 2>/dev/null || true
+
 ip link set "$IFACE" up
 
-# Create wpa_supplicant config
+# Create wpa_supplicant config — disable P2P and ctrl_interface for wpa_cli
 cat > /tmp/wpa_client.conf <<EOF
+ctrl_interface=/var/run/wpa_supplicant
+ctrl_interface_group=0
+p2p_disabled=1
+
 network={
     ssid="CorpNet"
     psk="sunshine1"
@@ -72,14 +79,26 @@ is_connected() {
 connect() {
     echo "[CLIENT] Connecting to CorpNet..."
     killall wpa_supplicant 2>/dev/null || true
+    killall dhclient 2>/dev/null || true
     ip addr flush dev "$IFACE" 2>/dev/null || true
+    ip link set "$IFACE" up
     sleep 1
 
-    wpa_supplicant -i "$IFACE" -c /tmp/wpa_client.conf -B 2>/dev/null || true
-    sleep 3
+    # Run wpa_supplicant with debug output to log, disable rfkill checking
+    wpa_supplicant -i "$IFACE" -c /tmp/wpa_client.conf -D nl80211 -B \
+        -f /tmp/wpa_log.txt || true
+    sleep 5
 
-    dhclient "$IFACE" 2>/dev/null || true
-    sleep 2
+    # Check if associated before requesting DHCP
+    if wpa_cli -i "$IFACE" status 2>/dev/null | grep -q "wpa_state=COMPLETED"; then
+        echo "[CLIENT] Associated! Requesting DHCP..."
+        dhclient -v "$IFACE" 2>/dev/null || true
+        sleep 3
+    else
+        echo "[CLIENT] Not associated yet."
+        echo "[CLIENT] wpa_supplicant log:"
+        tail -20 /tmp/wpa_log.txt 2>/dev/null || true
+    fi
 
     if is_connected; then
         local ip
@@ -125,17 +144,23 @@ do_login() {
 }
 
 # ==========================================================
-# Main loop
+# Main loop — retry forever (no exit on failure)
 # ==========================================================
 echo "[CLIENT] Initial connection..."
-connect
+while ! connect; do
+    echo "[CLIENT] Retrying in 10s..."
+    sleep 10
+done
 
 while true; do
     if is_connected; then
         echo "[CLIENT] Still connected. Sending login request..."
     else
         echo "[CLIENT] Lost connection (deauthed?). Reconnecting..."
-        connect
+        while ! connect; do
+            echo "[CLIENT] Retrying in 10s..."
+            sleep 10
+        done
     fi
 
     do_login

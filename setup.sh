@@ -99,12 +99,13 @@ mkdir -p "$(dirname "$0")/loot"
 # THEN start client and router-web (which depend on AP being healthy).
 echo -e "${YELLOW}[3/5] Building containers...${NC}"
 cd "$(dirname "$0")"
-$COMPOSE build
+$COMPOSE build > /dev/null 2>&1
+echo -e "${GREEN}  [+] Build complete.${NC}"
 
 echo -e "${YELLOW}[4/5] Starting containers and moving phy devices...${NC}"
 
 # Stage 1: Start AP and attacker (no deps, no healthcheck blocking)
-$COMPOSE up -d --no-deps ap attacker
+$COMPOSE up -d --no-deps ap attacker > /dev/null 2>&1
 sleep 3
 
 # Get container PIDs
@@ -158,7 +159,7 @@ echo -e "${GREEN}  [+] AP is healthy and broadcasting.${NC}"
 
 # Stage 2: Now start client and router-web (they depend on AP healthy)
 echo "  Starting client and router-web..."
-$COMPOSE up -d client router-web
+$COMPOSE up -d client router-web > /dev/null 2>&1
 sleep 3
 
 # Move phy1 → Client
@@ -195,6 +196,9 @@ echo -e "             and find the flag on the admin dashboard."
 echo ""
 echo -e "  ${CYAN}Cheatsheet:${NC}      /opt/cheatsheet.txt (inside attacker)"
 echo -e "  ${CYAN}Solve script:${NC}    /opt/scripts/solve.sh (spoiler!)"
+echo ""
+echo -e "  ${CYAN}SSH:${NC}             ssh root@localhost -p 2222  (password: toor)"
+echo -e "  ${CYAN}RDP:${NC}             localhost:3389              (root / toor)"
 echo ""
 echo -e "  ${GREEN}Host network:${NC}    UNTOUCHED (all interfaces isolated in containers)"
 echo ""

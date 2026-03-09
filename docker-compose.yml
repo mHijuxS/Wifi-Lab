@@ -74,7 +74,11 @@ services:
     privileged: true
     stdin_open: true
     tty: true
+    ports:
+      - "2222:22"
+      - "3389:3389"
     volumes:
       - ./scripts:/opt/scripts:ro
       - ./loot:/opt/loot
+      - /lib/modules:/lib/modules:ro
     command: /opt/entrypoint.sh

@@ -28,6 +28,9 @@ fi
 
 echo "[AP] Configuring wlan0 as Access Point..."
 
+# Unblock rfkill
+rfkill unblock all 2>/dev/null || true
+
 # Kill anything that might interfere
 killall wpa_supplicant 2>/dev/null || true
 killall dnsmasq 2>/dev/null || true

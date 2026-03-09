@@ -39,4 +39,17 @@ echo "[*] Interfaces ready:"
 iw dev 2>/dev/null | grep Interface
 echo ""
 
+# Start dbus (required for xfce4/xrdp)
+mkdir -p /run/dbus
+dbus-daemon --system --fork 2>/dev/null || true
+
+# Start SSH and xRDP services
+echo "[*] Starting SSH (port 22) and xRDP (port 3389)..."
+/usr/sbin/sshd 2>/dev/null
+/usr/sbin/xrdp-sesman 2>/dev/null
+/usr/sbin/xrdp 2>/dev/null
+echo "[+] SSH:  root / toor"
+echo "[+] xRDP: root / toor"
+echo ""
+
 exec /bin/bash

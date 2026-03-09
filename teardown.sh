@@ -7,9 +7,9 @@ echo "[*] Stopping WiFi lab..."
 cd "$(dirname "$0")"
 
 if command -v docker compose &>/dev/null; then
-    docker compose down --remove-orphans
+    docker compose down --remove-orphans > /dev/null 2>&1
 else
-    docker-compose down --remove-orphans
+    docker-compose down --remove-orphans > /dev/null 2>&1
 fi
 
 echo "[*] Removing mac80211_hwsim module..."
