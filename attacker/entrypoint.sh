@@ -39,9 +39,24 @@ echo "[*] Interfaces ready:"
 iw dev 2>/dev/null | grep Interface
 echo ""
 
-# Start dbus (required for xfce4/xrdp)
+# Start dbus (required for xfce4/xrdp/NetworkManager)
 mkdir -p /run/dbus
 dbus-daemon --system --fork 2>/dev/null || true
+
+# Start udevd and trigger device initialization (NM refuses to manage
+# interfaces that udev hasn't processed — reason 71).
+# Phys are moved into the container via "iw phy set netns" which bypasses
+# udev, so we must run udevd ourselves and re-trigger net devices.
+echo "[*] Starting udevd..."
+/usr/lib/systemd/systemd-udevd --daemon 2>/dev/null || true
+udevadm trigger --action=add --subsystem-match=net 2>/dev/null
+udevadm settle 2>/dev/null
+sleep 1
+
+# Start NetworkManager for GUI wifi management (wlan9)
+echo "[*] Starting NetworkManager..."
+NetworkManager 2>/dev/null &
+sleep 2
 
 # Start SSH and xRDP services
 echo "[*] Starting SSH (port 22) and xRDP (port 3389)..."

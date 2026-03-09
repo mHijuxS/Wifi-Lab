@@ -5,8 +5,8 @@
 # =============================================================
 set -e
 
-IFACE="wlan2"
-SNIFF_IFACE="wlan3"
+IFACE="wlan1"
+SNIFF_IFACE="wlan2"
 LOOT="/opt/loot"
 mkdir -p "$LOOT"
 

@@ -37,9 +37,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     kmod \
     openssh-server \
     xrdp \
+    xorgxrdp \
     xfce4 \
     xfce4-terminal \
     dbus-x11 \
+    chromium \
+    network-manager \
+    network-manager-gnome \
+    udev \
     && rm -rf /var/lib/apt/lists/*
 
 # Configure SSH
@@ -48,11 +53,23 @@ RUN mkdir -p /var/run/sshd && \
     sed -i 's/#PermitRootLogin.*/PermitRootLogin yes/' /etc/ssh/sshd_config && \
     sed -i 's/#PasswordAuthentication.*/PasswordAuthentication yes/' /etc/ssh/sshd_config
 
-# Configure xrdp to use xfce4
+# Configure xrdp to use xfce4 via Xorg
 RUN echo "xfce4-session" > /root/.xsession && \
-    sed -i 's/^port=.*/port=3389/' /etc/xrdp/xrdp.ini && \
-    printf '#!/bin/sh\nunset DBUS_SESSION_BUS_ADDRESS\nexec xfce4-session\n' > /etc/xrdp/startwm.sh && \
+    sed -i '/^\[Xorg\]/,/^\[/{s/^port=.*/port=-1/}' /etc/xrdp/xrdp.ini && \
+    sed -i 's/^autorun=.*/autorun=Xorg/' /etc/xrdp/xrdp.ini && \
+    printf '#!/bin/sh\nunset DBUS_SESSION_BUS_ADDRESS\nexport XDG_SESSION_TYPE=x11\nexec xfce4-session\n' > /etc/xrdp/startwm.sh && \
     chmod +x /etc/xrdp/startwm.sh
+
+# Configure NetworkManager to manage only wlan9 (leave wlan1-8 for aircrack)
+RUN mkdir -p /etc/NetworkManager/conf.d && \
+    printf '[main]\nplugins=keyfile\n\n[keyfile]\nunmanaged-devices=interface-name:wlan1;interface-name:wlan2;interface-name:wlan3;interface-name:wlan4;interface-name:wlan5;interface-name:wlan6;interface-name:wlan7;interface-name:wlan8\n\n[device]\nwifi.scan-rand-mac-address=no\n' \
+    > /etc/NetworkManager/conf.d/10-wifi-lab.conf
+
+# Set Chromium as default browser (with --no-sandbox for root in container)
+RUN update-alternatives --set x-www-browser /usr/bin/chromium 2>/dev/null || true && \
+    update-alternatives --set gnome-www-browser /usr/bin/chromium 2>/dev/null || true && \
+    mkdir -p /etc/chromium.d && \
+    echo 'CHROMIUM_FLAGS="--no-sandbox"' > /etc/chromium.d/no-sandbox
 
 # Download a small wordlist (top 10k from rockyou)
 RUN mkdir -p /opt/wordlists && \

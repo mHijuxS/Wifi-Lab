@@ -5,10 +5,17 @@
 # setup.sh moves phy devices from the host into containers
 # using "iw phy set netns", so the host network stays untouched.
 #
-# phy0  → AP container       (wlan0)
-# phy1  → Client container   (wlan1)
-# phy2–10 → Attacker container (wlan2–wlan10)
+# phy(N)     → AP container       (wlan0)
+# phy(N+1)   → Client container   (wlan1)
+# phy(N+2–10)→ Attacker container (wlan1–wlan9)
 # =============================================================
+
+networks:
+  labnet:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
 
 services:
 
@@ -20,6 +27,9 @@ services:
       context: ./ap
     container_name: wifi-lab-ap
     privileged: true
+    networks:
+      labnet:
+        ipv4_address: 172.30.0.10
     volumes:
       - ./ap/hostapd.conf:/etc/hostapd/hostapd.conf:ro
       - ./ap/dnsmasq.conf:/etc/dnsmasq.conf:ro
@@ -57,6 +67,9 @@ services:
       context: ./client
     container_name: wifi-lab-client
     privileged: true
+    networks:
+      labnet:
+        ipv4_address: 172.30.0.20
     depends_on:
       ap:
         condition: service_healthy
@@ -74,9 +87,9 @@ services:
     privileged: true
     stdin_open: true
     tty: true
-    ports:
-      - "2222:22"
-      - "3389:3389"
+    networks:
+      labnet:
+        ipv4_address: 172.30.0.100
     volumes:
       - ./scripts:/opt/scripts:ro
       - ./loot:/opt/loot

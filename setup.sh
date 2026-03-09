@@ -11,6 +11,15 @@
 # =============================================================
 set -e
 
+VERBOSE=0
+if [ "$1" = "-v" ] || [ "$1" = "--verbose" ]; then
+    VERBOSE=1
+fi
+
+log_verbose() {
+    [ "$VERBOSE" -eq 1 ] && echo -e "$@" || true
+}
+
 RED='\033[0;31m'
 GREEN='\033[0;32m'
 YELLOW='\033[1;33m'
@@ -45,23 +54,23 @@ else
 fi
 
 # --- Check kernel module ---
-echo -e "${YELLOW}[1/5] Checking mac80211_hwsim kernel module...${NC}"
+log_verbose "${YELLOW}[1/5] Checking mac80211_hwsim kernel module...${NC}"
 if ! modinfo mac80211_hwsim &>/dev/null; then
     echo -e "${RED}[!] mac80211_hwsim module not available.${NC}"
     echo "    Arch: usually built-in. Try: sudo modprobe mac80211_hwsim"
     echo "    Ubuntu/Debian: sudo apt install linux-modules-extra-\$(uname -r)"
     exit 1
 fi
-echo -e "${GREEN}  [+] Module available.${NC}"
+log_verbose "${GREEN}  [+] Module available.${NC}"
 
 # --- Snapshot existing phys before loading hwsim ---
-echo -e "${YELLOW}[2/5] Loading mac80211_hwsim with 11 virtual radios...${NC}"
+log_verbose "${YELLOW}[2/5] Loading mac80211_hwsim with 11 virtual radios...${NC}"
 rmmod mac80211_hwsim 2>/dev/null || true
 sleep 1
 
 # Record which phys exist BEFORE loading hwsim (these are real hardware)
 EXISTING_PHYS=$(ls /sys/class/ieee80211/ 2>/dev/null | sort)
-echo "  Existing hardware phys: ${EXISTING_PHYS:-none}"
+log_verbose "  Existing hardware phys: ${EXISTING_PHYS:-none}"
 
 modprobe mac80211_hwsim radios=11
 sleep 2
@@ -75,7 +84,7 @@ for phy in $ALL_PHYS; do
     fi
 done
 
-echo -e "${GREEN}  [+] Created ${#HWSIM_PHYS[@]} virtual radios: ${HWSIM_PHYS[*]}${NC}"
+log_verbose "${GREEN}  [+] Created ${#HWSIM_PHYS[@]} virtual radios: ${HWSIM_PHYS[*]}${NC}"
 if [ "${#HWSIM_PHYS[@]}" -lt 11 ]; then
     echo -e "${RED}[!] Expected 11 hwsim phys, got ${#HWSIM_PHYS[@]}.${NC}"
     exit 1
@@ -87,9 +96,9 @@ rfkill unblock all 2>/dev/null || true
 PHY_AP="${HWSIM_PHYS[0]}"
 PHY_CLIENT="${HWSIM_PHYS[1]}"
 PHYS_ATTACKER=("${HWSIM_PHYS[@]:2}")
-echo "  AP phy:       $PHY_AP"
-echo "  Client phy:   $PHY_CLIENT"
-echo "  Attacker phys: ${PHYS_ATTACKER[*]}"
+log_verbose "  AP phy:       $PHY_AP"
+log_verbose "  Client phy:   $PHY_CLIENT"
+log_verbose "  Attacker phys: ${PHYS_ATTACKER[*]}"
 
 # --- Create loot directory ---
 mkdir -p "$(dirname "$0")/loot"
@@ -97,12 +106,12 @@ mkdir -p "$(dirname "$0")/loot"
 # --- Build and start containers in stages ---
 # We must start AP and attacker FIRST (no dependencies), move phys in,
 # THEN start client and router-web (which depend on AP being healthy).
-echo -e "${YELLOW}[3/5] Building containers...${NC}"
+echo -e "${YELLOW}[1/4] Building containers...${NC}"
 cd "$(dirname "$0")"
 $COMPOSE build > /dev/null 2>&1
 echo -e "${GREEN}  [+] Build complete.${NC}"
 
-echo -e "${YELLOW}[4/5] Starting containers and moving phy devices...${NC}"
+echo -e "${YELLOW}[2/4] Starting containers and moving phy devices...${NC}"
 
 # Stage 1: Start AP and attacker (no deps, no healthcheck blocking)
 $COMPOSE up -d --no-deps ap attacker > /dev/null 2>&1
@@ -121,27 +130,27 @@ if [ -z "$ATTACKER_PID" ] || [ "$ATTACKER_PID" = "0" ]; then
     exit 1
 fi
 
-echo "  AP PID:       $AP_PID"
-echo "  Attacker PID: $ATTACKER_PID"
+log_verbose "  AP PID:       $AP_PID"
+log_verbose "  Attacker PID: $ATTACKER_PID"
 
 # Move AP phy into AP container
-echo "  Moving $PHY_AP → AP..."
+log_verbose "  Moving $PHY_AP → AP..."
 iw phy "$PHY_AP" set netns "$AP_PID"
 
 # Move attacker phys into attacker container
 for phy in "${PHYS_ATTACKER[@]}"; do
-    echo "  Moving ${phy} → Attacker..."
+    log_verbose "  Moving ${phy} → Attacker..."
     iw phy "$phy" set netns "$ATTACKER_PID"
 done
 
-echo -e "${GREEN}  [+] AP and attacker phys moved.${NC}"
+log_verbose "${GREEN}  [+] AP and attacker phys moved.${NC}"
 
 # Verify (only client phy + real hardware should remain on host)
 HOST_WLAN=$(iw dev 2>/dev/null | grep -c "Interface wlan" || true)
-echo -e "${GREEN}  [+] Remaining wlan interfaces on host: ${HOST_WLAN} (client phy pending)${NC}"
+log_verbose "${GREEN}  [+] Remaining wlan interfaces on host: ${HOST_WLAN} (client phy pending)${NC}"
 
 # --- Wait for AP to become healthy ---
-echo -e "${YELLOW}[5/5] Waiting for AP to start hostapd...${NC}"
+echo -e "${YELLOW}[3/4] Waiting for AP to start hostapd...${NC}"
 TIMEOUT=60
 ELAPSED=0
 while ! docker inspect --format='{{.State.Health.Status}}' wifi-lab-ap 2>/dev/null | grep -q "healthy"; do
@@ -152,13 +161,15 @@ while ! docker inspect --format='{{.State.Health.Status}}' wifi-lab-ap 2>/dev/nu
         echo "    Check logs: docker logs wifi-lab-ap"
         exit 1
     fi
-    printf "  Waiting... (%ds)\r" "$ELAPSED"
+    if [ "$VERBOSE" -eq 1 ]; then
+        printf "  Waiting... (%ds)\r" "$ELAPSED"
+    fi
 done
-echo ""
+log_verbose ""
 echo -e "${GREEN}  [+] AP is healthy and broadcasting.${NC}"
 
 # Stage 2: Now start client and router-web (they depend on AP healthy)
-echo "  Starting client and router-web..."
+echo -e "${YELLOW}[4/4] Starting client and router-web...${NC}"
 $COMPOSE up -d client router-web > /dev/null 2>&1
 sleep 3
 
@@ -168,13 +179,13 @@ if [ -z "$CLIENT_PID" ] || [ "$CLIENT_PID" = "0" ]; then
     echo -e "${RED}[!] Client container is not running.${NC}"
     exit 1
 fi
-echo "  Client PID:   $CLIENT_PID"
-echo "  Moving $PHY_CLIENT → Client..."
+log_verbose "  Client PID:   $CLIENT_PID"
+log_verbose "  Moving $PHY_CLIENT → Client..."
 iw phy "$PHY_CLIENT" set netns "$CLIENT_PID"
 
-echo -e "${GREEN}  [+] All phy devices moved. Host network is clean.${NC}"
+log_verbose "${GREEN}  [+] All phy devices moved. Host network is clean.${NC}"
 HOST_WLAN=$(iw dev 2>/dev/null | grep -c "Interface wlan" || true)
-echo -e "${GREEN}  [+] Remaining virtual wlan on host: ${HOST_WLAN} (should be 0)${NC}"
+log_verbose "${GREEN}  [+] Remaining virtual wlan on host: ${HOST_WLAN} (should be 0)${NC}"
 
 # Wait for client to connect
 sleep 5
@@ -197,8 +208,11 @@ echo ""
 echo -e "  ${CYAN}Cheatsheet:${NC}      /opt/cheatsheet.txt (inside attacker)"
 echo -e "  ${CYAN}Solve script:${NC}    /opt/scripts/solve.sh (spoiler!)"
 echo ""
-echo -e "  ${CYAN}SSH:${NC}             ssh root@localhost -p 2222  (password: toor)"
-echo -e "  ${CYAN}RDP:${NC}             localhost:3389              (root / toor)"
+echo -e "  ${CYAN}Attacker IP:${NC}     172.30.0.100"
+echo -e "  ${CYAN}SSH:${NC}             ssh root@172.30.0.100       (password: toor)"
+echo -e "  ${CYAN}RDP:${NC}             172.30.0.100:3389           (root / toor)"
+echo -e "  ${CYAN}Browser:${NC}         Chromium (default, via RDP)"
+echo -e "  ${CYAN}WiFi GUI:${NC}        NetworkManager (system tray, via RDP)"
 echo ""
 echo -e "  ${GREEN}Host network:${NC}    UNTOUCHED (all interfaces isolated in containers)"
 echo ""

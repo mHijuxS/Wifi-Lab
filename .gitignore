@@ -1,0 +1,17 @@
+# Runtime artifacts
+loot/*
+!loot/.gitkeep
+*.pcap
+*.cap
+*.csv
+*.hccapx
+*.22000
+
+# OS / editor
+.DS_Store
+*.swp
+*~
+*.log
+
+# Docker
+docker-compose.override.yml
