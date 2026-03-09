@@ -1,0 +1,80 @@
+# =============================================================
+# WiFi Hacking Home Lab — Namespace-Isolated Architecture
+# =============================================================
+# Each container runs in its OWN network namespace.
+# setup.sh moves phy devices from the host into containers
+# using "iw phy set netns", so the host network stays untouched.
+#
+# phy0  → AP container       (wlan0)
+# phy1  → Client container   (wlan1)
+# phy2–10 → Attacker container (wlan2–wlan10)
+# =============================================================
+
+services:
+
+  # -----------------------------------------------------------
+  # 1. Access Point — WPA2 with a weak password
+  # -----------------------------------------------------------
+  ap:
+    build:
+      context: ./ap
+    container_name: wifi-lab-ap
+    privileged: true
+    volumes:
+      - ./ap/hostapd.conf:/etc/hostapd/hostapd.conf:ro
+      - ./ap/dnsmasq.conf:/etc/dnsmasq.conf:ro
+      - ./ap/start-ap.sh:/start-ap.sh:ro
+    command: /bin/bash /start-ap.sh
+    healthcheck:
+      test: ["CMD-SHELL", "iw dev wlan0 info 2>/dev/null | grep -q 'type AP'"]
+      interval: 5s
+      timeout: 3s
+      retries: 60
+      start_period: 10s
+
+  # -----------------------------------------------------------
+  # 2. Router Web — serves flag on the AP gateway IP
+  #    Shares the AP's network namespace so it can bind 10.0.0.1
+  # -----------------------------------------------------------
+  router-web:
+    build:
+      context: ./router-web
+    container_name: wifi-lab-router-web
+    network_mode: "service:ap"
+    depends_on:
+      ap:
+        condition: service_healthy
+    volumes:
+      - ./router-web/app.py:/app/app.py:ro
+      - ./router-web/templates:/app/templates:ro
+    command: python3 /app/app.py
+
+  # -----------------------------------------------------------
+  # 3. Client — connects to AP, generates handshake traffic
+  # -----------------------------------------------------------
+  client:
+    build:
+      context: ./client
+    container_name: wifi-lab-client
+    privileged: true
+    depends_on:
+      ap:
+        condition: service_healthy
+    volumes:
+      - ./client/start-client.sh:/start-client.sh:ro
+    command: /bin/bash /start-client.sh
+
+  # -----------------------------------------------------------
+  # 4. Attacker — your attack box with 9 wlan interfaces
+  # -----------------------------------------------------------
+  attacker:
+    build:
+      context: ./attacker
+    container_name: wifi-lab-attacker
+    privileged: true
+    stdin_open: true
+    tty: true
+    volumes:
+      - ./scripts:/opt/scripts:ro
+      - ./loot:/opt/loot
+    command: /opt/entrypoint.sh

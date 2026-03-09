@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>CorpNet Router - Dashboard</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            background: #1a1a2e;
+            color: #eee;
+            margin: 0;
+        }
+        .navbar {
+            background: #16213e;
+            padding: 15px 30px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            border-bottom: 2px solid #0f9b58;
+        }
+        .navbar h2 { color: #0f9b58; margin: 0; }
+        .navbar a { color: #e74c3c; text-decoration: none; }
+        .container {
+            max-width: 900px;
+            margin: 30px auto;
+            padding: 0 20px;
+        }
+        .card {
+            background: #16213e;
+            border-radius: 8px;
+            padding: 25px;
+            margin-bottom: 20px;
+            box-shadow: 0 0 10px rgba(0,0,0,0.3);
+        }
+        .card h3 {
+            color: #0f9b58;
+            margin-top: 0;
+            border-bottom: 1px solid #333;
+            padding-bottom: 10px;
+        }
+        .flag-box {
+            background: #0a0a1a;
+            border: 2px dashed #e74c3c;
+            border-radius: 8px;
+            padding: 20px;
+            text-align: center;
+            margin: 20px 0;
+        }
+        .flag-box h3 { color: #e74c3c; border: none; }
+        .flag {
+            font-family: monospace;
+            font-size: 22px;
+            color: #f1c40f;
+            word-break: break-all;
+        }
+        table {
+            width: 100%;
+            border-collapse: collapse;
+        }
+        td, th {
+            padding: 8px 12px;
+            text-align: left;
+            border-bottom: 1px solid #333;
+        }
+        th { color: #0f9b58; }
+        .status-up { color: #2ecc71; }
+        .status-down { color: #e74c3c; }
+    </style>
+</head>
+<body>
+    <div class="navbar">
+        <h2>CorpNet WRT-5000</h2>
+        <a href="/logout">Logout</a>
+    </div>
+    <div class="container">
+        <div class="flag-box">
+            <h3>!! System Debug Note !!</h3>
+            <p>Developer backdoor token (remove before production):</p>
+            <div class="flag">{{ flag }}</div>
+        </div>
+
+        <div class="card">
+            <h3>Network Status</h3>
+            <table>
+                <tr><th>Interface</th><th>Status</th><th>IP Address</th></tr>
+                <tr><td>WAN (eth0)</td><td class="status-up">UP</td><td>203.0.113.42</td></tr>
+                <tr><td>LAN (br0)</td><td class="status-up">UP</td><td>10.0.0.1</td></tr>
+                <tr><td>WLAN (wlan0)</td><td class="status-up">UP</td><td>10.0.0.1</td></tr>
+            </table>
+        </div>
+
+        <div class="card">
+            <h3>Wireless Settings</h3>
+            <table>
+                <tr><td>SSID</td><td>CorpNet</td></tr>
+                <tr><td>Security</td><td>WPA2-PSK (AES)</td></tr>
+                <tr><td>Channel</td><td>6 (2.4 GHz)</td></tr>
+                <tr><td>Connected Clients</td><td>3</td></tr>
+            </table>
+        </div>
+
+        <div class="card">
+            <h3>Connected Devices</h3>
+            <table>
+                <tr><th>Hostname</th><th>IP</th><th>MAC</th></tr>
+                <tr><td>DESKTOP-PC01</td><td>10.0.0.15</td><td>AA:BB:CC:11:22:33</td></tr>
+                <tr><td>iPhone-Sarah</td><td>10.0.0.22</td><td>DD:EE:FF:44:55:66</td></tr>
+                <tr><td>IoT-Camera-01</td><td>10.0.0.31</td><td>11:22:33:AA:BB:CC</td></tr>
+            </table>
+        </div>
+    </div>
+</body>
+</html>
