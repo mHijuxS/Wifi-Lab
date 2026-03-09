@@ -7,16 +7,23 @@ A self-contained WiFi penetration testing lab using Docker and `mac80211_hwsim`.
 ```
 ┌─────────────────────────────────────────────────────────┐
 │                    Linux Host Kernel                     │
-│              mac80211_hwsim (12 radios)                  │
+│              mac80211_hwsim (11 radios)                  │
 │                                                         │
-│  wlan0 ──► AP Container (hostapd + dnsmasq)             │
-│  wlan1 ──► Client Container (auto-connects, generates   │
-│            handshakes every ~30s)                        │
-│  wlan2-10 ► Attacker Container (Kali + full toolkit)    │
+│  setup.sh moves phy devices into container namespaces:  │
 │                                                         │
-│  10.0.0.1 ► Router Web Panel (Flask app with FLAG)      │
+│  phy(N)   ──► AP Container (hostapd + dnsmasq)          │
+│  phy(N+1) ──► Client Container (auto-connects)          │
+│  phy(N+2…N+10) ──► Attacker Container (Kali toolkit)    │
+│                                                         │
+│  Host network stays UNTOUCHED — no wlan interfaces      │
+│  remain on the host after setup.                        │
+│                                                         │
+│  10.0.0.1 ──► Router Web Panel (Flask app with FLAG)    │
+│               (shares AP container's network namespace) │
 └─────────────────────────────────────────────────────────┘
 ```
+
+**How it works:** `mac80211_hwsim` creates virtual radios on the host (unavoidable — kernel module). `setup.sh` then moves each phy device into the correct container's network namespace using `iw phy set netns`. The wireless simulation still works across namespaces because it operates at the kernel level.
 
 ## Requirements
 
@@ -37,18 +44,19 @@ A self-contained WiFi penetration testing lab using Docker and `mac80211_hwsim`.
 ## Quick Start
 
 ```bash
-sudo bash setup.sh
+sudo ./setup.sh
 ```
 
 This will:
-1. Load `mac80211_hwsim` with 12 virtual radios
+1. Load `mac80211_hwsim` with 11 virtual radios
 2. Build all Docker containers
-3. Start the AP, client, router web panel
-4. Drop you into the attacker shell with 9 WiFi interfaces
+3. Move phy devices into container namespaces (host network untouched)
+4. Start the AP, client, router web panel
+5. Drop you into the attacker shell with 9 WiFi interfaces (wlan1–wlan9)
 
 ## Objective
 
-1. Use your 9 interfaces (wlan2-wlan10) to discover and attack the WiFi network
+1. Use your 9 interfaces (wlan1–wlan9) to discover and attack the WiFi network
 2. Capture a WPA2 handshake
 3. Crack the password (it's weak — in rockyou top 10k)
 4. Connect to the network
@@ -66,19 +74,19 @@ All 9 attacker interfaces support:
 ## Teardown
 
 ```bash
-sudo bash teardown.sh
+sudo ./teardown.sh
 ```
 
 ## Files
 
 | File | Purpose |
 |------|---------|
-| `setup.sh` | One-click lab setup |
-| `teardown.sh` | Stop and clean up |
-| `docker-compose.yml` | Service definitions |
+| `setup.sh` | One-click lab setup (loads module, starts containers, moves phys) |
+| `teardown.sh` | Stop containers and unload kernel module |
+| `docker-compose.yml` | Service definitions (namespace-isolated) |
 | `ap/` | Access point config (hostapd, dnsmasq) |
 | `client/` | Auto-connecting WiFi client |
 | `router-web/` | Flask app serving the flag |
-| `attacker/` | Kali-based attack box |
+| `attacker/` | Kali-based attack box with interface renaming entrypoint |
 | `scripts/solve.sh` | Reference solution (spoiler!) |
 | `loot/` | Shared volume for captures |
