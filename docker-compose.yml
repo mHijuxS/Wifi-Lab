@@ -78,7 +78,68 @@ services:
     command: /bin/bash /start-client.sh
 
   # -----------------------------------------------------------
-  # 4. Attacker — your attack box with 9 wlan interfaces
+  # 4. WEP Access Point — WEP with a weak key
+  # -----------------------------------------------------------
+  wep-ap:
+    build:
+      context: ./wep-ap
+    container_name: wifi-lab-wep-ap
+    privileged: true
+    networks:
+      labnet:
+        ipv4_address: 172.30.0.11
+    volumes:
+      - ./wep-ap/hostapd.conf:/etc/hostapd/hostapd.conf:ro
+      - ./wep-ap/dnsmasq.conf:/etc/dnsmasq.conf:ro
+      - ./wep-ap/start-ap.sh:/start-ap.sh:ro
+    command: /bin/bash /start-ap.sh
+    healthcheck:
+      test: ["CMD-SHELL", "iw dev wlan0 info 2>/dev/null | grep -q 'type AP'"]
+      interval: 5s
+      timeout: 3s
+      retries: 60
+      start_period: 10s
+
+  # -----------------------------------------------------------
+  # 5. WEP Router Web — serves flag on the WEP AP gateway IP
+  #    Shares the WEP AP's network namespace so it can bind 10.0.1.1
+  # -----------------------------------------------------------
+  wep-router-web:
+    build:
+      context: ./router-web
+    container_name: wifi-lab-wep-router-web
+    network_mode: "service:wep-ap"
+    depends_on:
+      wep-ap:
+        condition: service_healthy
+    environment:
+      - FLAG=FLAG{w3p_1s_d3ad_l0ng_l1v3_wpa3}
+      - BIND_HOST=10.0.1.1
+    volumes:
+      - ./router-web/app.py:/app/app.py:ro
+      - ./router-web/templates:/app/templates:ro
+    command: python3 /app/app.py
+
+  # -----------------------------------------------------------
+  # 6. WEP Client — connects to WEP AP, generates IV traffic
+  # -----------------------------------------------------------
+  wep-client:
+    build:
+      context: ./wep-client
+    container_name: wifi-lab-wep-client
+    privileged: true
+    networks:
+      labnet:
+        ipv4_address: 172.30.0.21
+    depends_on:
+      wep-ap:
+        condition: service_healthy
+    volumes:
+      - ./wep-client/start-client.sh:/start-client.sh:ro
+    command: /bin/bash /start-client.sh
+
+  # -----------------------------------------------------------
+  # 7. Attacker — your attack box with 9 wlan interfaces
   # -----------------------------------------------------------
   attacker:
     build:

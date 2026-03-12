@@ -64,19 +64,19 @@ fi
 log_verbose "${GREEN}  [+] Module available.${NC}"
 
 # --- Snapshot existing phys before loading hwsim ---
-log_verbose "${YELLOW}[2/5] Loading mac80211_hwsim with 11 virtual radios...${NC}"
+log_verbose "${YELLOW}[2/5] Loading mac80211_hwsim with 13 virtual radios...${NC}"
 rmmod mac80211_hwsim 2>/dev/null || true
 sleep 1
 
 # Record which phys exist BEFORE loading hwsim (these are real hardware)
-EXISTING_PHYS=$(ls /sys/class/ieee80211/ 2>/dev/null | sort)
+EXISTING_PHYS=$(ls /sys/class/ieee80211/ 2>/dev/null | sort -V)
 log_verbose "  Existing hardware phys: ${EXISTING_PHYS:-none}"
 
-modprobe mac80211_hwsim radios=11
+modprobe mac80211_hwsim radios=13
 sleep 2
 
 # Discover which phys are NEW (hwsim-created)
-ALL_PHYS=$(ls /sys/class/ieee80211/ 2>/dev/null | sort)
+ALL_PHYS=$(ls /sys/class/ieee80211/ 2>/dev/null | sort -V)
 HWSIM_PHYS=()
 for phy in $ALL_PHYS; do
     if ! echo "$EXISTING_PHYS" | grep -qw "$phy"; then
@@ -85,20 +85,24 @@ for phy in $ALL_PHYS; do
 done
 
 log_verbose "${GREEN}  [+] Created ${#HWSIM_PHYS[@]} virtual radios: ${HWSIM_PHYS[*]}${NC}"
-if [ "${#HWSIM_PHYS[@]}" -lt 11 ]; then
-    echo -e "${RED}[!] Expected 11 hwsim phys, got ${#HWSIM_PHYS[@]}.${NC}"
+if [ "${#HWSIM_PHYS[@]}" -lt 13 ]; then
+    echo -e "${RED}[!] Expected 13 hwsim phys, got ${#HWSIM_PHYS[@]}.${NC}"
     exit 1
 fi
 
 rfkill unblock all 2>/dev/null || true
 
-# Assign roles: first hwsim phy → AP, second → client, rest → attacker
+# Assign roles: phy0→WPA2 AP, phy1→WPA2 client, phy2→WEP AP, phy3→WEP client, phy4-12→attacker
 PHY_AP="${HWSIM_PHYS[0]}"
 PHY_CLIENT="${HWSIM_PHYS[1]}"
-PHYS_ATTACKER=("${HWSIM_PHYS[@]:2}")
-log_verbose "  AP phy:       $PHY_AP"
-log_verbose "  Client phy:   $PHY_CLIENT"
-log_verbose "  Attacker phys: ${PHYS_ATTACKER[*]}"
+PHY_WEP_AP="${HWSIM_PHYS[2]}"
+PHY_WEP_CLIENT="${HWSIM_PHYS[3]}"
+PHYS_ATTACKER=("${HWSIM_PHYS[@]:4}")
+log_verbose "  WPA2 AP phy:      $PHY_AP"
+log_verbose "  WPA2 Client phy:  $PHY_CLIENT"
+log_verbose "  WEP AP phy:       $PHY_WEP_AP"
+log_verbose "  WEP Client phy:   $PHY_WEP_CLIENT"
+log_verbose "  Attacker phys:    ${PHYS_ATTACKER[*]}"
 
 # --- Create loot directory ---
 mkdir -p "$(dirname "$0")/loot"
@@ -113,16 +117,21 @@ echo -e "${GREEN}  [+] Build complete.${NC}"
 
 echo -e "${YELLOW}[2/4] Starting containers and moving phy devices...${NC}"
 
-# Stage 1: Start AP and attacker (no deps, no healthcheck blocking)
-$COMPOSE up -d --no-deps ap attacker > /dev/null 2>&1
+# Stage 1: Start APs and attacker (no deps, no healthcheck blocking)
+$COMPOSE up -d --no-deps ap wep-ap attacker > /dev/null 2>&1
 sleep 3
 
 # Get container PIDs
 AP_PID=$(docker inspect -f '{{.State.Pid}}' wifi-lab-ap)
+WEP_AP_PID=$(docker inspect -f '{{.State.Pid}}' wifi-lab-wep-ap)
 ATTACKER_PID=$(docker inspect -f '{{.State.Pid}}' wifi-lab-attacker)
 
 if [ -z "$AP_PID" ] || [ "$AP_PID" = "0" ]; then
     echo -e "${RED}[!] AP container is not running.${NC}"
+    exit 1
+fi
+if [ -z "$WEP_AP_PID" ] || [ "$WEP_AP_PID" = "0" ]; then
+    echo -e "${RED}[!] WEP AP container is not running.${NC}"
     exit 1
 fi
 if [ -z "$ATTACKER_PID" ] || [ "$ATTACKER_PID" = "0" ]; then
@@ -131,11 +140,16 @@ if [ -z "$ATTACKER_PID" ] || [ "$ATTACKER_PID" = "0" ]; then
 fi
 
 log_verbose "  AP PID:       $AP_PID"
+log_verbose "  WEP AP PID:   $WEP_AP_PID"
 log_verbose "  Attacker PID: $ATTACKER_PID"
 
 # Move AP phy into AP container
-log_verbose "  Moving $PHY_AP → AP..."
+log_verbose "  Moving $PHY_AP → AP (PID $AP_PID)..."
 iw phy "$PHY_AP" set netns "$AP_PID"
+
+# Move WEP AP phy into WEP AP container
+log_verbose "  Moving $PHY_WEP_AP → WEP AP (PID $WEP_AP_PID)..."
+iw phy "$PHY_WEP_AP" set netns "$WEP_AP_PID"
 
 # Move attacker phys into attacker container
 for phy in "${PHYS_ATTACKER[@]}"; do
@@ -143,22 +157,43 @@ for phy in "${PHYS_ATTACKER[@]}"; do
     iw phy "$phy" set netns "$ATTACKER_PID"
 done
 
-log_verbose "${GREEN}  [+] AP and attacker phys moved.${NC}"
+log_verbose "${GREEN}  [+] AP, WEP AP, and attacker phys moved.${NC}"
 
-# Verify (only client phy + real hardware should remain on host)
+# Verify phys actually appeared in container namespaces
+sleep 1
+AP_IFACES=$(nsenter -t "$AP_PID" -n iw dev 2>/dev/null | awk '/Interface/{print $2}' || true)
+WEP_AP_IFACES=$(nsenter -t "$WEP_AP_PID" -n iw dev 2>/dev/null | awk '/Interface/{print $2}' || true)
+if [ -z "$AP_IFACES" ]; then
+    echo -e "${RED}[!] WARNING: No wireless interface appeared in AP container after moving $PHY_AP${NC}"
+    echo "    Checking rfkill in AP namespace..."
+    nsenter -t "$AP_PID" -n rfkill list 2>/dev/null || true
+    nsenter -t "$AP_PID" -n rfkill unblock all 2>/dev/null || true
+    sleep 1
+    AP_IFACES=$(nsenter -t "$AP_PID" -n iw dev 2>/dev/null | awk '/Interface/{print $2}' || true)
+    if [ -z "$AP_IFACES" ]; then
+        echo -e "${RED}[!] Still no interface. Trying iw phy list inside namespace...${NC}"
+        nsenter -t "$AP_PID" -n iw phy 2>/dev/null | head -5 || true
+    fi
+fi
+log_verbose "  AP container interfaces:     ${AP_IFACES:-NONE}"
+log_verbose "  WEP AP container interfaces: ${WEP_AP_IFACES:-NONE}"
+
+# Verify (only client phys + real hardware should remain on host)
 HOST_WLAN=$(iw dev 2>/dev/null | grep -c "Interface wlan" || true)
-log_verbose "${GREEN}  [+] Remaining wlan interfaces on host: ${HOST_WLAN} (client phy pending)${NC}"
+log_verbose "${GREEN}  [+] Remaining wlan interfaces on host: ${HOST_WLAN} (client phys pending)${NC}"
 
-# --- Wait for AP to become healthy ---
-echo -e "${YELLOW}[3/4] Waiting for AP to start hostapd...${NC}"
+# --- Wait for APs to become healthy ---
+echo -e "${YELLOW}[3/4] Waiting for APs to start hostapd...${NC}"
 TIMEOUT=60
 ELAPSED=0
-while ! docker inspect --format='{{.State.Health.Status}}' wifi-lab-ap 2>/dev/null | grep -q "healthy"; do
+while ! docker inspect --format='{{.State.Health.Status}}' wifi-lab-ap 2>/dev/null | grep -q "healthy" || \
+      ! docker inspect --format='{{.State.Health.Status}}' wifi-lab-wep-ap 2>/dev/null | grep -q "healthy"; do
     sleep 2
     ELAPSED=$((ELAPSED + 2))
     if [ "$ELAPSED" -ge "$TIMEOUT" ]; then
-        echo -e "${RED}[!] AP did not become healthy in ${TIMEOUT}s.${NC}"
+        echo -e "${RED}[!] APs did not become healthy in ${TIMEOUT}s.${NC}"
         echo "    Check logs: docker logs wifi-lab-ap"
+        echo "    Check logs: docker logs wifi-lab-wep-ap"
         exit 1
     fi
     if [ "$VERBOSE" -eq 1 ]; then
@@ -166,28 +201,38 @@ while ! docker inspect --format='{{.State.Health.Status}}' wifi-lab-ap 2>/dev/nu
     fi
 done
 log_verbose ""
-echo -e "${GREEN}  [+] AP is healthy and broadcasting.${NC}"
+echo -e "${GREEN}  [+] Both APs are healthy and broadcasting.${NC}"
 
-# Stage 2: Now start client and router-web (they depend on AP healthy)
-echo -e "${YELLOW}[4/4] Starting client and router-web...${NC}"
-$COMPOSE up -d client router-web > /dev/null 2>&1
+# Stage 2: Now start clients and router-webs (they depend on APs healthy)
+echo -e "${YELLOW}[4/4] Starting clients and router-webs...${NC}"
+$COMPOSE up -d client router-web wep-client wep-router-web > /dev/null 2>&1
 sleep 3
 
-# Move phy1 → Client
+# Move phy1 → WPA2 Client
 CLIENT_PID=$(docker inspect -f '{{.State.Pid}}' wifi-lab-client)
 if [ -z "$CLIENT_PID" ] || [ "$CLIENT_PID" = "0" ]; then
     echo -e "${RED}[!] Client container is not running.${NC}"
     exit 1
 fi
-log_verbose "  Client PID:   $CLIENT_PID"
+log_verbose "  Client PID:       $CLIENT_PID"
 log_verbose "  Moving $PHY_CLIENT → Client..."
 iw phy "$PHY_CLIENT" set netns "$CLIENT_PID"
+
+# Move phy3 → WEP Client
+WEP_CLIENT_PID=$(docker inspect -f '{{.State.Pid}}' wifi-lab-wep-client)
+if [ -z "$WEP_CLIENT_PID" ] || [ "$WEP_CLIENT_PID" = "0" ]; then
+    echo -e "${RED}[!] WEP Client container is not running.${NC}"
+    exit 1
+fi
+log_verbose "  WEP Client PID:   $WEP_CLIENT_PID"
+log_verbose "  Moving $PHY_WEP_CLIENT → WEP Client..."
+iw phy "$PHY_WEP_CLIENT" set netns "$WEP_CLIENT_PID"
 
 log_verbose "${GREEN}  [+] All phy devices moved. Host network is clean.${NC}"
 HOST_WLAN=$(iw dev 2>/dev/null | grep -c "Interface wlan" || true)
 log_verbose "${GREEN}  [+] Remaining virtual wlan on host: ${HOST_WLAN} (should be 0)${NC}"
 
-# Wait for client to connect
+# Wait for clients to connect
 sleep 5
 
 # --- Print status ---
@@ -196,17 +241,25 @@ echo -e "${GREEN}╔════════════════════
 echo -e "${GREEN}║              Lab is UP and RUNNING!                  ║${NC}"
 echo -e "${GREEN}╚══════════════════════════════════════════════════════╝${NC}"
 echo ""
-echo -e "  ${CYAN}Target SSID:${NC}     CorpNet"
+echo -e "  ${CYAN}--- Network 1 (WPA2) ---${NC}"
+echo -e "  ${CYAN}SSID:${NC}            CorpNet"
 echo -e "  ${CYAN}Security:${NC}        WPA2-PSK"
 echo -e "  ${CYAN}Channel:${NC}         6"
-echo -e "  ${CYAN}Your interfaces:${NC} wlan1 — wlan9  (9 interfaces)"
 echo -e "  ${CYAN}Router IP:${NC}       10.0.0.1 (after connecting)"
 echo ""
-echo -e "  ${YELLOW}Objective:${NC} Crack the WiFi, connect, access the router,"
-echo -e "             and find the flag on the admin dashboard."
+echo -e "  ${CYAN}--- Network 2 (WEP) ---${NC}"
+echo -e "  ${CYAN}SSID:${NC}            CorpNet-Legacy"
+echo -e "  ${CYAN}Security:${NC}        WEP (Open Auth)"
+echo -e "  ${CYAN}Channel:${NC}         3"
+echo -e "  ${CYAN}Router IP:${NC}       10.0.1.1 (after connecting)"
+echo ""
+echo -e "  ${CYAN}Your interfaces:${NC} wlan1 — wlan9  (9 interfaces)"
+echo ""
+echo -e "  ${YELLOW}Objective:${NC} Crack both WiFi networks, connect, access the routers,"
+echo -e "             and find the flags on each admin dashboard."
 echo ""
 echo -e "  ${CYAN}Cheatsheet:${NC}      /opt/cheatsheet.txt (inside attacker)"
-echo -e "  ${CYAN}Solve script:${NC}    /opt/scripts/solve.sh (spoiler!)"
+echo -e "  ${CYAN}Solve scripts:${NC}   /opt/scripts/solve-wpa2.sh | solve-wep.sh (spoilers!)"
 echo ""
 echo -e "  ${CYAN}Attacker IP:${NC}     172.30.0.100"
 echo -e "  ${CYAN}SSH:${NC}             ssh root@172.30.0.100       (password: toor)"

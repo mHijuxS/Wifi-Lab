@@ -45,6 +45,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     network-manager \
     network-manager-gnome \
     udev \
+    tmux \
     && rm -rf /var/lib/apt/lists/*
 
 # Configure SSH
@@ -89,8 +90,14 @@ RUN REAL=$(which airmon-ng) && \
     printf '#!/bin/bash\n"%s.real" "$@" 2>&1 | sed "s/??????/mac80211_hwsim/g; s/non-mac80211 device? (report this!)/virtual hwsim radio/g"\n' "$REAL" > "$REAL" && \
     chmod +x "$REAL"
 
-# Copy cheatsheet and entrypoint
+# Generate WEP key wordlist (1000 random hex keys including the target)
+RUN mkdir -p /opt/wordlists && \
+    python3 -c "import random; keys = set(['3344552211']); [keys.add(''.join(random.choices('0123456789abcdef', k=10))) for _ in range(1500) if len(keys) < 1000]; keys = list(keys); random.shuffle(keys); open('/opt/wordlists/wep-keys.txt', 'w').write('\n'.join(keys) + '\n')"
+
+# Copy cheatsheet, WEP bruteforce script, and entrypoint
 COPY cheatsheet.txt /opt/cheatsheet.txt
+COPY wep-bruteforce.py /opt/wep-bruteforce.py
+RUN chmod +x /opt/wep-bruteforce.py
 COPY entrypoint.sh /opt/entrypoint.sh
 RUN chmod +x /opt/entrypoint.sh
 

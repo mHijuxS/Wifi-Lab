@@ -16,7 +16,7 @@ app.secret_key = os.urandom(32)
 ADMIN_USER = "admin"
 ADMIN_PASS = "admin"
 
-FLAG = "FLAG{w1f1_cr4ck3d_wpa2_n00b_t0_pr0}"
+FLAG = os.environ.get("FLAG", "FLAG{w1f1_cr4ck3d_wpa2_n00b_t0_pr0}")
 
 
 @app.route("/")
@@ -55,4 +55,5 @@ def logout():
 
 if __name__ == "__main__":
     # Listen on the AP gateway IP
-    app.run(host="10.0.0.1", port=80, debug=False)
+    bind_host = os.environ.get("BIND_HOST", "10.0.0.1")
+    app.run(host=bind_host, port=80, debug=False)
