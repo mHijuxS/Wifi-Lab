@@ -1,0 +1,24 @@
+#!/bin/bash
+# Patch hostapd to include PMKID in EAPOL M1 for WPA-PSK networks.
+# Inserts a new code block before "if (!pmkid)" in wpa_auth.c
+FILE="$1"
+sed -i '/^\tif (!pmkid)$/i\
+\tif (!pmkid \&\& sm->wpa == WPA_VERSION_WPA2 \&\&\
+\t    wpa_key_mgmt_wpa_psk(sm->wpa_key_mgmt)) {\
+\t\twpa_printf(MSG_DEBUG,\
+\t\t\t   "RSN: Include PMKID in EAPOL M1 for PSK");\
+\t\tpmkid = buf;\
+\t\tpmkid_len = 2 + RSN_SELECTOR_LEN + PMKID_LEN;\
+\t\tpmkid[0] = WLAN_EID_VENDOR_SPECIFIC;\
+\t\tpmkid[1] = RSN_SELECTOR_LEN + PMKID_LEN;\
+\t\tRSN_SELECTOR_PUT(\&pmkid[2], RSN_KEY_DATA_PMKID);\
+\t\tif (sm->pmksa) {\
+\t\t\tos_memcpy(\&pmkid[2 + RSN_SELECTOR_LEN],\
+\t\t\t\t  sm->pmksa->pmkid, PMKID_LEN);\
+\t\t} else {\
+\t\t\trsn_pmkid(sm->PMK, sm->pmk_len,\
+\t\t\t\t  sm->wpa_auth->addr, sm->addr,\
+\t\t\t\t  \&pmkid[2 + RSN_SELECTOR_LEN],\
+\t\t\t\t  sm->wpa_key_mgmt);\
+\t\t}\
+\t}' "$FILE"

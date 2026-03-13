@@ -64,7 +64,7 @@ fi
 log_verbose "${GREEN}  [+] Module available.${NC}"
 
 # --- Snapshot existing phys before loading hwsim ---
-log_verbose "${YELLOW}[2/5] Loading mac80211_hwsim with 13 virtual radios...${NC}"
+log_verbose "${YELLOW}[2/5] Loading mac80211_hwsim with 19 virtual radios...${NC}"
 rmmod mac80211_hwsim 2>/dev/null || true
 sleep 1
 
@@ -72,7 +72,7 @@ sleep 1
 EXISTING_PHYS=$(ls /sys/class/ieee80211/ 2>/dev/null | sort -V)
 log_verbose "  Existing hardware phys: ${EXISTING_PHYS:-none}"
 
-modprobe mac80211_hwsim radios=13
+modprobe mac80211_hwsim radios=19
 sleep 2
 
 # Discover which phys are NEW (hwsim-created)
@@ -85,71 +85,100 @@ for phy in $ALL_PHYS; do
 done
 
 log_verbose "${GREEN}  [+] Created ${#HWSIM_PHYS[@]} virtual radios: ${HWSIM_PHYS[*]}${NC}"
-if [ "${#HWSIM_PHYS[@]}" -lt 13 ]; then
-    echo -e "${RED}[!] Expected 13 hwsim phys, got ${#HWSIM_PHYS[@]}.${NC}"
+if [ "${#HWSIM_PHYS[@]}" -lt 19 ]; then
+    echo -e "${RED}[!] Expected 19 hwsim phys, got ${#HWSIM_PHYS[@]}.${NC}"
     exit 1
 fi
 
 rfkill unblock all 2>/dev/null || true
 
-# Assign roles: phy0→WPA2 AP, phy1→WPA2 client, phy2→WEP AP, phy3→WEP client, phy4-12→attacker
+# Assign roles:
+# phy0  → WPA2 AP
+# phy1  → WPA2 Client
+# phy2  → WEP AP
+# phy3  → WEP Client
+# phy4  → WPS AP
+# phy5  → Enterprise AP
+# phy6  → Enterprise Client
+# phy7  → EAP-TLS AP
+# phy8  → EAP-TLS Client
+# phy9-18 → Attacker (10 interfaces)
 PHY_AP="${HWSIM_PHYS[0]}"
 PHY_CLIENT="${HWSIM_PHYS[1]}"
 PHY_WEP_AP="${HWSIM_PHYS[2]}"
 PHY_WEP_CLIENT="${HWSIM_PHYS[3]}"
-PHYS_ATTACKER=("${HWSIM_PHYS[@]:4}")
-log_verbose "  WPA2 AP phy:      $PHY_AP"
-log_verbose "  WPA2 Client phy:  $PHY_CLIENT"
-log_verbose "  WEP AP phy:       $PHY_WEP_AP"
-log_verbose "  WEP Client phy:   $PHY_WEP_CLIENT"
-log_verbose "  Attacker phys:    ${PHYS_ATTACKER[*]}"
+PHY_WPS_AP="${HWSIM_PHYS[4]}"
+PHY_ENTERPRISE_AP="${HWSIM_PHYS[5]}"
+PHY_ENTERPRISE_CLIENT="${HWSIM_PHYS[6]}"
+PHY_EAPTLS_AP="${HWSIM_PHYS[7]}"
+PHY_EAPTLS_CLIENT="${HWSIM_PHYS[8]}"
+PHYS_ATTACKER=("${HWSIM_PHYS[@]:9}")
+log_verbose "  WPA2 AP phy:           $PHY_AP"
+log_verbose "  WPA2 Client phy:       $PHY_CLIENT"
+log_verbose "  WEP AP phy:            $PHY_WEP_AP"
+log_verbose "  WEP Client phy:        $PHY_WEP_CLIENT"
+log_verbose "  WPS AP phy:            $PHY_WPS_AP"
+log_verbose "  Enterprise AP phy:     $PHY_ENTERPRISE_AP"
+log_verbose "  Enterprise Client phy: $PHY_ENTERPRISE_CLIENT"
+log_verbose "  EAP-TLS AP phy:        $PHY_EAPTLS_AP"
+log_verbose "  EAP-TLS Client phy:    $PHY_EAPTLS_CLIENT"
+log_verbose "  Attacker phys:         ${PHYS_ATTACKER[*]}"
 
 # --- Create loot directory ---
 mkdir -p "$(dirname "$0")/loot"
 
 # --- Build and start containers in stages ---
-# We must start AP and attacker FIRST (no dependencies), move phys in,
-# THEN start client and router-web (which depend on AP being healthy).
+# We must start APs and attacker FIRST (no dependencies), move phys in,
+# THEN start clients and router-webs (which depend on APs being healthy).
 echo -e "${YELLOW}[1/4] Building containers...${NC}"
 cd "$(dirname "$0")"
-$COMPOSE build > /dev/null 2>&1
+if ! $COMPOSE build > /dev/null; then
+    echo -e "${RED}[!] Build failed. Run '$COMPOSE build' to see errors.${NC}"
+    exit 1
+fi
 echo -e "${GREEN}  [+] Build complete.${NC}"
 
 echo -e "${YELLOW}[2/4] Starting containers and moving phy devices...${NC}"
 
-# Stage 1: Start APs and attacker (no deps, no healthcheck blocking)
-$COMPOSE up -d --no-deps ap wep-ap attacker > /dev/null 2>&1
+# Stage 1: Start all APs and attacker (no deps, no healthcheck blocking)
+$COMPOSE up -d --no-deps ap wep-ap wps-ap enterprise-ap eaptls-ap attacker > /dev/null 2>&1
 sleep 3
 
 # Get container PIDs
 AP_PID=$(docker inspect -f '{{.State.Pid}}' wifi-lab-ap)
 WEP_AP_PID=$(docker inspect -f '{{.State.Pid}}' wifi-lab-wep-ap)
+WPS_AP_PID=$(docker inspect -f '{{.State.Pid}}' wifi-lab-wps-ap)
+ENTERPRISE_AP_PID=$(docker inspect -f '{{.State.Pid}}' wifi-lab-enterprise-ap)
+EAPTLS_AP_PID=$(docker inspect -f '{{.State.Pid}}' wifi-lab-eaptls-ap)
 ATTACKER_PID=$(docker inspect -f '{{.State.Pid}}' wifi-lab-attacker)
 
-if [ -z "$AP_PID" ] || [ "$AP_PID" = "0" ]; then
-    echo -e "${RED}[!] AP container is not running.${NC}"
-    exit 1
-fi
-if [ -z "$WEP_AP_PID" ] || [ "$WEP_AP_PID" = "0" ]; then
-    echo -e "${RED}[!] WEP AP container is not running.${NC}"
-    exit 1
-fi
-if [ -z "$ATTACKER_PID" ] || [ "$ATTACKER_PID" = "0" ]; then
-    echo -e "${RED}[!] Attacker container is not running.${NC}"
-    exit 1
-fi
+for name_pid in "AP:$AP_PID" "WEP AP:$WEP_AP_PID" "WPS AP:$WPS_AP_PID" \
+                "Enterprise AP:$ENTERPRISE_AP_PID" "EAP-TLS AP:$EAPTLS_AP_PID" \
+                "Attacker:$ATTACKER_PID"; do
+    name="${name_pid%%:*}"
+    pid="${name_pid##*:}"
+    if [ -z "$pid" ] || [ "$pid" = "0" ]; then
+        echo -e "${RED}[!] $name container is not running.${NC}"
+        exit 1
+    fi
+    log_verbose "  $name PID: $pid"
+done
 
-log_verbose "  AP PID:       $AP_PID"
-log_verbose "  WEP AP PID:   $WEP_AP_PID"
-log_verbose "  Attacker PID: $ATTACKER_PID"
-
-# Move AP phy into AP container
+# Move AP phys into AP containers
 log_verbose "  Moving $PHY_AP → AP (PID $AP_PID)..."
 iw phy "$PHY_AP" set netns "$AP_PID"
 
-# Move WEP AP phy into WEP AP container
 log_verbose "  Moving $PHY_WEP_AP → WEP AP (PID $WEP_AP_PID)..."
 iw phy "$PHY_WEP_AP" set netns "$WEP_AP_PID"
+
+log_verbose "  Moving $PHY_WPS_AP → WPS AP (PID $WPS_AP_PID)..."
+iw phy "$PHY_WPS_AP" set netns "$WPS_AP_PID"
+
+log_verbose "  Moving $PHY_ENTERPRISE_AP → Enterprise AP (PID $ENTERPRISE_AP_PID)..."
+iw phy "$PHY_ENTERPRISE_AP" set netns "$ENTERPRISE_AP_PID"
+
+log_verbose "  Moving $PHY_EAPTLS_AP → EAP-TLS AP (PID $EAPTLS_AP_PID)..."
+iw phy "$PHY_EAPTLS_AP" set netns "$EAPTLS_AP_PID"
 
 # Move attacker phys into attacker container
 for phy in "${PHYS_ATTACKER[@]}"; do
@@ -157,7 +186,7 @@ for phy in "${PHYS_ATTACKER[@]}"; do
     iw phy "$phy" set netns "$ATTACKER_PID"
 done
 
-log_verbose "${GREEN}  [+] AP, WEP AP, and attacker phys moved.${NC}"
+log_verbose "${GREEN}  [+] All AP and attacker phys moved.${NC}"
 
 # Verify phys actually appeared in container namespaces
 sleep 1
@@ -184,16 +213,27 @@ log_verbose "${GREEN}  [+] Remaining wlan interfaces on host: ${HOST_WLAN} (clie
 
 # --- Wait for APs to become healthy ---
 echo -e "${YELLOW}[3/4] Waiting for APs to start hostapd...${NC}"
-TIMEOUT=60
+TIMEOUT=120
 ELAPSED=0
-while ! docker inspect --format='{{.State.Health.Status}}' wifi-lab-ap 2>/dev/null | grep -q "healthy" || \
-      ! docker inspect --format='{{.State.Health.Status}}' wifi-lab-wep-ap 2>/dev/null | grep -q "healthy"; do
+AP_CONTAINERS=("wifi-lab-ap" "wifi-lab-wep-ap" "wifi-lab-wps-ap" "wifi-lab-enterprise-ap" "wifi-lab-eaptls-ap")
+while true; do
+    ALL_HEALTHY=true
+    for container in "${AP_CONTAINERS[@]}"; do
+        if ! docker inspect --format='{{.State.Health.Status}}' "$container" 2>/dev/null | grep -q "healthy"; then
+            ALL_HEALTHY=false
+            break
+        fi
+    done
+    if $ALL_HEALTHY; then break; fi
     sleep 2
     ELAPSED=$((ELAPSED + 2))
     if [ "$ELAPSED" -ge "$TIMEOUT" ]; then
         echo -e "${RED}[!] APs did not become healthy in ${TIMEOUT}s.${NC}"
-        echo "    Check logs: docker logs wifi-lab-ap"
-        echo "    Check logs: docker logs wifi-lab-wep-ap"
+        for container in "${AP_CONTAINERS[@]}"; do
+            STATUS=$(docker inspect --format='{{.State.Health.Status}}' "$container" 2>/dev/null || echo "unknown")
+            echo "    $container: $STATUS"
+        done
+        echo "    Check logs: docker logs <container-name>"
         exit 1
     fi
     if [ "$VERBOSE" -eq 1 ]; then
@@ -201,11 +241,13 @@ while ! docker inspect --format='{{.State.Health.Status}}' wifi-lab-ap 2>/dev/nu
     fi
 done
 log_verbose ""
-echo -e "${GREEN}  [+] Both APs are healthy and broadcasting.${NC}"
+echo -e "${GREEN}  [+] All APs are healthy and broadcasting.${NC}"
 
 # Stage 2: Now start clients and router-webs (they depend on APs healthy)
 echo -e "${YELLOW}[4/4] Starting clients and router-webs...${NC}"
-$COMPOSE up -d client router-web wep-client wep-router-web > /dev/null 2>&1
+$COMPOSE up -d client router-web wep-client wep-router-web \
+    wps-router-web enterprise-client enterprise-router-web \
+    eaptls-client eaptls-router-web > /dev/null 2>&1
 sleep 3
 
 # Move phy1 → WPA2 Client
@@ -228,6 +270,26 @@ log_verbose "  WEP Client PID:   $WEP_CLIENT_PID"
 log_verbose "  Moving $PHY_WEP_CLIENT → WEP Client..."
 iw phy "$PHY_WEP_CLIENT" set netns "$WEP_CLIENT_PID"
 
+# Move phy6 → Enterprise Client
+ENTERPRISE_CLIENT_PID=$(docker inspect -f '{{.State.Pid}}' wifi-lab-enterprise-client)
+if [ -z "$ENTERPRISE_CLIENT_PID" ] || [ "$ENTERPRISE_CLIENT_PID" = "0" ]; then
+    echo -e "${RED}[!] Enterprise Client container is not running.${NC}"
+    exit 1
+fi
+log_verbose "  Enterprise Client PID: $ENTERPRISE_CLIENT_PID"
+log_verbose "  Moving $PHY_ENTERPRISE_CLIENT → Enterprise Client..."
+iw phy "$PHY_ENTERPRISE_CLIENT" set netns "$ENTERPRISE_CLIENT_PID"
+
+# Move phy8 → EAP-TLS Client
+EAPTLS_CLIENT_PID=$(docker inspect -f '{{.State.Pid}}' wifi-lab-eaptls-client)
+if [ -z "$EAPTLS_CLIENT_PID" ] || [ "$EAPTLS_CLIENT_PID" = "0" ]; then
+    echo -e "${RED}[!] EAP-TLS Client container is not running.${NC}"
+    exit 1
+fi
+log_verbose "  EAP-TLS Client PID: $EAPTLS_CLIENT_PID"
+log_verbose "  Moving $PHY_EAPTLS_CLIENT → EAP-TLS Client..."
+iw phy "$PHY_EAPTLS_CLIENT" set netns "$EAPTLS_CLIENT_PID"
+
 log_verbose "${GREEN}  [+] All phy devices moved. Host network is clean.${NC}"
 HOST_WLAN=$(iw dev 2>/dev/null | grep -c "Interface wlan" || true)
 log_verbose "${GREEN}  [+] Remaining virtual wlan on host: ${HOST_WLAN} (should be 0)${NC}"
@@ -241,25 +303,42 @@ echo -e "${GREEN}╔════════════════════
 echo -e "${GREEN}║              Lab is UP and RUNNING!                  ║${NC}"
 echo -e "${GREEN}╚══════════════════════════════════════════════════════╝${NC}"
 echo ""
-echo -e "  ${CYAN}--- Network 1 (WPA2) ---${NC}"
+echo -e "  ${CYAN}--- Network 1 (WPA2-PSK) ---${NC}"
 echo -e "  ${CYAN}SSID:${NC}            CorpNet"
 echo -e "  ${CYAN}Security:${NC}        WPA2-PSK"
 echo -e "  ${CYAN}Channel:${NC}         6"
-echo -e "  ${CYAN}Router IP:${NC}       10.0.0.1 (after connecting)"
+echo -e "  ${CYAN}Router IP:${NC}       10.0.0.1"
 echo ""
 echo -e "  ${CYAN}--- Network 2 (WEP) ---${NC}"
 echo -e "  ${CYAN}SSID:${NC}            CorpNet-Legacy"
 echo -e "  ${CYAN}Security:${NC}        WEP (Open Auth)"
 echo -e "  ${CYAN}Channel:${NC}         3"
-echo -e "  ${CYAN}Router IP:${NC}       10.0.1.1 (after connecting)"
+echo -e "  ${CYAN}Router IP:${NC}       10.0.1.1"
 echo ""
-echo -e "  ${CYAN}Your interfaces:${NC} wlan1 — wlan9  (9 interfaces)"
+echo -e "  ${CYAN}--- Network 3 (WPS) ---${NC}"
+echo -e "  ${CYAN}SSID:${NC}            CorpNet-IoT"
+echo -e "  ${CYAN}Security:${NC}        WPA2-PSK + WPS"
+echo -e "  ${CYAN}Channel:${NC}         9"
+echo -e "  ${CYAN}Router IP:${NC}       10.0.2.1"
 echo ""
-echo -e "  ${YELLOW}Objective:${NC} Crack both WiFi networks, connect, access the routers,"
+echo -e "  ${CYAN}--- Network 4 (WPA-Enterprise) ---${NC}"
+echo -e "  ${CYAN}SSID:${NC}            CorpNet-Secure"
+echo -e "  ${CYAN}Security:${NC}        WPA-EAP (PEAP/MSCHAPv2)"
+echo -e "  ${CYAN}Channel:${NC}         11"
+echo -e "  ${CYAN}Router IP:${NC}       10.0.3.1"
+echo ""
+echo -e "  ${CYAN}--- Network 5 (EAP-TLS) ---${NC}"
+echo -e "  ${CYAN}SSID:${NC}            CorpNet-CertAuth"
+echo -e "  ${CYAN}Security:${NC}        WPA-EAP (TLS)"
+echo -e "  ${CYAN}Channel:${NC}         1"
+echo -e "  ${CYAN}Router IP:${NC}       10.0.4.1"
+echo ""
+echo -e "  ${CYAN}Your interfaces:${NC} wlan1 — wlan10  (10 interfaces)"
+echo ""
+echo -e "  ${YELLOW}Objective:${NC} Crack all WiFi networks, connect, access the routers,"
 echo -e "             and find the flags on each admin dashboard."
 echo ""
 echo -e "  ${CYAN}Cheatsheet:${NC}      /opt/cheatsheet.txt (inside attacker)"
-echo -e "  ${CYAN}Solve scripts:${NC}   /opt/scripts/solve-wpa2.sh | solve-wep.sh (spoilers!)"
 echo ""
 echo -e "  ${CYAN}Attacker IP:${NC}     172.30.0.100"
 echo -e "  ${CYAN}SSH:${NC}             ssh root@172.30.0.100       (password: toor)"

@@ -1,0 +1,77 @@
+#!/usr/bin/env python3
+"""
+Patch hostapd ieee802_11.c: don't disconnect STAs on assoc response no-ACK.
+
+In mac80211_hwsim, monitor-mode clients (reaver) don't generate MAC-layer
+ACKs, causing hostapd to remove the STA right after association — breaking
+the WPS PIN exchange.
+
+Usage: python3 no-ack-disconnect.patch src/ap/ieee802_11.c
+"""
+import sys
+
+filepath = sys.argv[1]
+with open(filepath, 'r') as f:
+    lines = f.readlines()
+
+# Find the exact block:
+#   if (!ok) {
+#       hostapd_logger(... "did not acknowledge association response");
+#       sta->flags &= ~WLAN_STA_ASSOC_REQ_OK;
+#       /* The STA is added only in case of SUCCESS */
+#       if (status == WLAN_STATUS_SUCCESS)
+#           hostapd_drv_sta_remove(hapd, sta->addr);
+#
+#       return;
+#   }
+#
+# Replace with: if (!ok) { /* hwsim: log but don't disconnect */ }
+
+patched = False
+for i, line in enumerate(lines):
+    if 'did not acknowledge association response' in line:
+        # Go back to find the "if (!ok) {" line
+        start = i
+        while start > 0 and 'if (!ok)' not in lines[start]:
+            start -= 1
+        # Go forward to find the closing "}"
+        end = i
+        brace_depth = 0
+        found_open = False
+        for j in range(start, min(start + 20, len(lines))):
+            if '{' in lines[j]:
+                brace_depth += lines[j].count('{')
+                found_open = True
+            if '}' in lines[j]:
+                brace_depth -= lines[j].count('}')
+            if found_open and brace_depth == 0:
+                end = j
+                break
+
+        # Get the indentation from the if line
+        indent = lines[start][:len(lines[start]) - len(lines[start].lstrip())]
+
+        # Replace the entire block
+        new_block = (
+            f'{indent}if (!ok) {{\n'
+            f'{indent}\t/* hwsim-patched: log warning but do NOT remove STA.\n'
+            f'{indent}\t * Monitor-mode clients (reaver) cannot ACK frames,\n'
+            f'{indent}\t * but the association is still valid. */\n'
+            f'{indent}\thostapd_logger(hapd, mgmt->da, HOSTAPD_MODULE_IEEE80211,\n'
+            f'{indent}\t\t       HOSTAPD_LEVEL_DEBUG,\n'
+            f'{indent}\t\t       "did not acknowledge association response (continuing anyway)");\n'
+            f'{indent}}}\n'
+        )
+
+        lines[start:end + 1] = [new_block]
+        patched = True
+        break
+
+if not patched:
+    print("ERROR: could not find the target code block")
+    sys.exit(1)
+
+with open(filepath, 'w') as f:
+    f.writelines(lines)
+
+print(f"Patched {filepath}: disabled STA removal on assoc response no-ACK")

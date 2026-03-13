@@ -5,9 +5,16 @@
 # setup.sh moves phy devices from the host into containers
 # using "iw phy set netns", so the host network stays untouched.
 #
-# phy(N)     → AP container       (wlan0)
-# phy(N+1)   → Client container   (wlan1)
-# phy(N+2–10)→ Attacker container (wlan1–wlan9)
+# phy(N)       → WPA2 AP           (wlan0)
+# phy(N+1)     → WPA2 Client       (wlan1)
+# phy(N+2)     → WEP AP            (wlan0)
+# phy(N+3)     → WEP Client        (wlan1)
+# phy(N+4)     → WPS AP            (wlan0)
+# phy(N+5)     → Enterprise AP     (wlan0)
+# phy(N+6)     → Enterprise Client (wlan1)
+# phy(N+7)     → EAP-TLS AP        (wlan0)
+# phy(N+8)     → EAP-TLS Client    (wlan1)
+# phy(N+9–18)  → Attacker          (wlan1–wlan10)
 # =============================================================
 
 networks:
@@ -139,7 +146,171 @@ services:
     command: /bin/bash /start-client.sh
 
   # -----------------------------------------------------------
-  # 7. Attacker — your attack box with 9 wlan interfaces
+  # 7. WPS Access Point — WPA2+WPS with a weak PIN
+  # -----------------------------------------------------------
+  wps-ap:
+    build:
+      context: ./wps-ap
+    container_name: wifi-lab-wps-ap
+    privileged: true
+    networks:
+      labnet:
+        ipv4_address: 172.30.0.12
+    volumes:
+      - ./wps-ap/hostapd.conf:/etc/hostapd/hostapd.conf:ro
+      - ./wps-ap/dnsmasq.conf:/etc/dnsmasq.conf:ro
+      - ./wps-ap/start-ap.sh:/start-ap.sh:ro
+    command: /bin/bash /start-ap.sh
+    healthcheck:
+      test: ["CMD-SHELL", "iw dev wlan0 info 2>/dev/null | grep -q 'type AP'"]
+      interval: 5s
+      timeout: 3s
+      retries: 60
+      start_period: 10s
+
+  # -----------------------------------------------------------
+  # 8. WPS Router Web — serves flag on WPS AP gateway
+  # -----------------------------------------------------------
+  wps-router-web:
+    build:
+      context: ./router-web
+    container_name: wifi-lab-wps-router-web
+    network_mode: "service:wps-ap"
+    depends_on:
+      wps-ap:
+        condition: service_healthy
+    environment:
+      - FLAG=FLAG{wps_p1n_brut3f0rc3d}
+      - BIND_HOST=10.0.2.1
+    volumes:
+      - ./router-web/app.py:/app/app.py:ro
+      - ./router-web/templates:/app/templates:ro
+    command: python3 /app/app.py
+
+  # -----------------------------------------------------------
+  # 9. Enterprise Access Point — WPA-EAP with FreeRADIUS
+  # -----------------------------------------------------------
+  enterprise-ap:
+    build:
+      context: ./enterprise-ap
+    container_name: wifi-lab-enterprise-ap
+    privileged: true
+    networks:
+      labnet:
+        ipv4_address: 172.30.0.13
+    volumes:
+      - ./enterprise-ap/hostapd.conf:/etc/hostapd/hostapd.conf:ro
+      - ./enterprise-ap/dnsmasq.conf:/etc/dnsmasq.conf:ro
+      - ./enterprise-ap/start-ap.sh:/start-ap.sh:ro
+    command: /bin/bash /start-ap.sh
+    healthcheck:
+      test: ["CMD-SHELL", "iw dev wlan0 info 2>/dev/null | grep -q 'type AP'"]
+      interval: 5s
+      timeout: 3s
+      retries: 60
+      start_period: 15s
+
+  # -----------------------------------------------------------
+  # 10. Enterprise Router Web — serves flag on Enterprise AP
+  # -----------------------------------------------------------
+  enterprise-router-web:
+    build:
+      context: ./router-web
+    container_name: wifi-lab-enterprise-router-web
+    network_mode: "service:enterprise-ap"
+    depends_on:
+      enterprise-ap:
+        condition: service_healthy
+    environment:
+      - FLAG=FLAG{3nt3rpr1s3_3v1l_tw1n}
+      - BIND_HOST=10.0.3.1
+    volumes:
+      - ./router-web/app.py:/app/app.py:ro
+      - ./router-web/templates:/app/templates:ro
+    command: python3 /app/app.py
+
+  # -----------------------------------------------------------
+  # 11. Enterprise Client — PEAP/MSCHAPv2 auto-connecting
+  # -----------------------------------------------------------
+  enterprise-client:
+    build:
+      context: ./enterprise-client
+    container_name: wifi-lab-enterprise-client
+    privileged: true
+    networks:
+      labnet:
+        ipv4_address: 172.30.0.22
+    depends_on:
+      enterprise-ap:
+        condition: service_healthy
+    volumes:
+      - ./enterprise-client/start-client.sh:/start-client.sh:ro
+    command: /bin/bash /start-client.sh
+
+  # -----------------------------------------------------------
+  # 12. EAP-TLS Access Point — certificate-based WPA-EAP
+  # -----------------------------------------------------------
+  eaptls-ap:
+    build:
+      context: ./eaptls-ap
+    container_name: wifi-lab-eaptls-ap
+    privileged: true
+    networks:
+      labnet:
+        ipv4_address: 172.30.0.14
+    volumes:
+      - ./eaptls-ap/hostapd.conf:/etc/hostapd/hostapd.conf:ro
+      - ./eaptls-ap/dnsmasq.conf:/etc/dnsmasq.conf:ro
+      - ./eaptls-ap/start-ap.sh:/start-ap.sh:ro
+      - eaptls-certs:/shared-certs
+    command: /bin/bash /start-ap.sh
+    healthcheck:
+      test: ["CMD-SHELL", "iw dev wlan0 info 2>/dev/null | grep -q 'type AP'"]
+      interval: 5s
+      timeout: 3s
+      retries: 60
+      start_period: 15s
+
+  # -----------------------------------------------------------
+  # 13. EAP-TLS Router Web — serves flag on EAP-TLS AP
+  # -----------------------------------------------------------
+  eaptls-router-web:
+    build:
+      context: ./router-web
+    container_name: wifi-lab-eaptls-router-web
+    network_mode: "service:eaptls-ap"
+    depends_on:
+      eaptls-ap:
+        condition: service_healthy
+    environment:
+      - FLAG=FLAG{c4pt1v3_p0rt4l_pwn3d}
+      - BIND_HOST=10.0.4.1
+    volumes:
+      - ./router-web/app.py:/app/app.py:ro
+      - ./router-web/templates:/app/templates:ro
+    command: python3 /app/app.py
+
+  # -----------------------------------------------------------
+  # 14. EAP-TLS Client — certificate auth, no CA validation
+  # -----------------------------------------------------------
+  eaptls-client:
+    build:
+      context: ./eaptls-client
+    container_name: wifi-lab-eaptls-client
+    privileged: true
+    networks:
+      labnet:
+        ipv4_address: 172.30.0.23
+    depends_on:
+      eaptls-ap:
+        condition: service_healthy
+    volumes:
+      - ./eaptls-client/start-client.sh:/start-client.sh:ro
+      - eaptls-certs:/etc/certs:ro
+    command: /bin/bash /start-client.sh
+
+  # -----------------------------------------------------------
+  # 15. Attacker — your attack box with 10 wlan interfaces
   # -----------------------------------------------------------
   attacker:
     build:
@@ -152,7 +323,9 @@ services:
       labnet:
         ipv4_address: 172.30.0.100
     volumes:
-      - ./scripts:/opt/scripts:ro
       - ./loot:/opt/loot
       - /lib/modules:/lib/modules:ro
     command: /opt/entrypoint.sh
+
+volumes:
+  eaptls-certs:

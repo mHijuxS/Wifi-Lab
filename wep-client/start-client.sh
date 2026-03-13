@@ -43,8 +43,8 @@ ip link set "$IFACE" up
 # is_connected: returns 0 if wlan1 is associated + has an IP
 # ----------------------------------------------------------
 is_connected() {
-    # Check iwconfig for ESSID association
-    if ! iwconfig "$IFACE" 2>/dev/null | grep -q 'ESSID:"CorpNet-Legacy"'; then
+    # Check iwconfig for actual AP association (not just configured ESSID)
+    if ! iwconfig "$IFACE" 2>/dev/null | grep -q 'Access Point: [0-9A-F]'; then
         return 1
     fi
     if ! ip addr show "$IFACE" 2>/dev/null | grep -q "inet 10\.0\.1\."; then
@@ -65,12 +65,12 @@ connect() {
 
     # Connect using iwconfig with WEP key
     iwconfig "$IFACE" essid "CorpNet-Legacy" key 3344-5522-11
-    sleep 3
+    sleep 5
 
-    # Check if associated before requesting DHCP
-    if iwconfig "$IFACE" 2>/dev/null | grep -q 'ESSID:"CorpNet-Legacy"'; then
+    # Check if actually associated (Access Point shows a real BSSID, not Not-Associated)
+    if iwconfig "$IFACE" 2>/dev/null | grep -q 'Access Point: [0-9A-F]'; then
         echo "[WEP-CLIENT] Associated! Requesting DHCP..."
-        dhclient -v "$IFACE" 2>/dev/null || true
+        timeout 15 dhclient -v "$IFACE" 2>/dev/null || true
         sleep 3
     else
         echo "[WEP-CLIENT] Not associated yet."

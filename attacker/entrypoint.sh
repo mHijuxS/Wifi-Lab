@@ -1,5 +1,5 @@
 #!/bin/bash
-# Rename whatever wlan interfaces we received to wlan1–wlan9
+# Rename whatever wlan interfaces we received to wlan1–wlan10
 # so they always match the cheatsheet regardless of phy numbering.
 
 echo "[*] Waiting for wireless interfaces..."
@@ -53,7 +53,7 @@ udevadm trigger --action=add --subsystem-match=net 2>/dev/null
 udevadm settle 2>/dev/null
 sleep 1
 
-# Start NetworkManager for GUI wifi management (wlan9)
+# Start NetworkManager for GUI wifi management (wlan10)
 echo "[*] Starting NetworkManager..."
 NetworkManager 2>/dev/null &
 sleep 2

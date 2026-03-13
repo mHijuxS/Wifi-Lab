@@ -18,8 +18,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     john \
     reaver \
     mdk4 \
-    hcxdumptool \
-    hcxtools \
+    libcurl4-openssl-dev \
+    libpcap-dev \
     macchanger \
     nmap \
     curl \
@@ -46,7 +46,70 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     network-manager-gnome \
     udev \
     tmux \
+    asleap \
+    hostapd-mana \
+    hostapd-wpe \
+    wpa-sycophant \
+    python3-flask \
+    dnsmasq \
+    iptables \
+    openssl \
+    pyenv \
+    build-essential \
+    zlib1g-dev \
+    libffi-dev \
+    libssl-dev \
+    libreadline-dev \
+    libbz2-dev \
+    libsqlite3-dev \
+    git \
     && rm -rf /var/lib/apt/lists/*
+
+# Build hcxdumptool 6.2.5 + hcxtools 6.2.5 from source (v6 CLI) — before OpenSSL 1.0 swap
+RUN git clone --depth 1 --branch 6.2.5 https://github.com/ZerBea/hcxdumptool.git /tmp/hcxdumptool && \
+    cd /tmp/hcxdumptool && make && make install && rm -rf /tmp/hcxdumptool
+RUN git clone --depth 1 --branch 6.2.5 https://github.com/ZerBea/hcxtools.git /tmp/hcxtools && \
+    cd /tmp/hcxtools && make && make install && rm -rf /tmp/hcxtools
+
+# hostapd-wpe: swap to OpenSSL 1.0, build from source, then restore modern OpenSSL
+# Step 1: Download and swap to OpenSSL 1.0
+RUN mkdir -p /opt/hostapd-wpe-deps && \
+    wget -q http://security.ubuntu.com/ubuntu/pool/main/o/openssl1.0/libssl1.0.0_1.0.2n-1ubuntu5.13_amd64.deb \
+        -O /opt/hostapd-wpe-deps/libssl1.0.0.deb && \
+    wget -q https://security.ubuntu.com/ubuntu/pool/main/o/openssl1.0/libssl1.0-dev_1.0.2n-1ubuntu5.13_amd64.deb \
+        -O /opt/hostapd-wpe-deps/libssl1.0-dev.deb && \
+    dpkg -i /opt/hostapd-wpe-deps/libssl1.0.0.deb && \
+    apt-get purge -y libssl-dev && \
+    dpkg -i /opt/hostapd-wpe-deps/libssl1.0-dev.deb
+# Step 2: Download source, patch, and build
+RUN wget -q https://w1.fi/releases/hostapd-2.6.tar.gz -O /tmp/hostapd-2.6.tar.gz && \
+    tar xzf /tmp/hostapd-2.6.tar.gz -C /opt && \
+    rm /tmp/hostapd-2.6.tar.gz && \
+    git clone --depth 1 https://github.com/OpenSecurityResearch/hostapd-wpe.git /opt/hostapd-wpe && \
+    cp /opt/hostapd-wpe/hostapd-wpe.patch /opt/ && \
+    cd /opt/hostapd-2.6 && \
+    patch -p1 < /opt/hostapd-wpe.patch && \
+    cd hostapd && \
+    make -j$(nproc) && \
+    cp hostapd-wpe /usr/local/bin/ && \
+    mkdir -p /etc/hostapd-wpe && \
+    cp -r /opt/hostapd-wpe/etc/hostapd-wpe/* /etc/hostapd-wpe/ 2>/dev/null || true
+# Step 3: Restore modern libssl-dev + deps removed by purge
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libssl-dev libnl-3-dev libnl-genl-3-dev pyenv \
+    && rm -rf /var/lib/apt/lists/*
+
+# Install Python 2 via pyenv for air-hammer (after OpenSSL restore)
+ENV PYENV_ROOT="/root/.pyenv"
+ENV PATH="$PYENV_ROOT/bin:$PYENV_ROOT/shims:$PATH"
+RUN CFLAGS="-std=c11" pyenv install 2.7.18 && \
+    PYENV_VERSION=2.7.18 pip install --no-cache-dir pexpect wpa_supplicant
+
+# Install air-hammer (requires Python 2)
+RUN git clone --depth 1 https://github.com/Wh1t3Rh1n0/air-hammer.git /opt/air-hammer && \
+    chmod +x /opt/air-hammer/air-hammer.py && \
+    printf '#!/bin/bash\nexec /root/.pyenv/versions/2.7.18/bin/python /opt/air-hammer/air-hammer.py "$@"\n' > /usr/local/bin/air-hammer && \
+    chmod +x /usr/local/bin/air-hammer
 
 # Configure SSH
 RUN mkdir -p /var/run/sshd && \
@@ -61,9 +124,9 @@ RUN echo "xfce4-session" > /root/.xsession && \
     printf '#!/bin/sh\nunset DBUS_SESSION_BUS_ADDRESS\nexport XDG_SESSION_TYPE=x11\nexec xfce4-session\n' > /etc/xrdp/startwm.sh && \
     chmod +x /etc/xrdp/startwm.sh
 
-# Configure NetworkManager to manage only wlan9 (leave wlan1-8 for aircrack)
+# Configure NetworkManager to manage only wlan10 (leave wlan1-9 for aircrack)
 RUN mkdir -p /etc/NetworkManager/conf.d && \
-    printf '[main]\nplugins=keyfile\n\n[keyfile]\nunmanaged-devices=interface-name:wlan1;interface-name:wlan2;interface-name:wlan3;interface-name:wlan4;interface-name:wlan5;interface-name:wlan6;interface-name:wlan7;interface-name:wlan8\n\n[device]\nwifi.scan-rand-mac-address=no\n' \
+    printf '[main]\nplugins=keyfile\n\n[keyfile]\nunmanaged-devices=interface-name:wlan1;interface-name:wlan2;interface-name:wlan3;interface-name:wlan4;interface-name:wlan5;interface-name:wlan6;interface-name:wlan7;interface-name:wlan8;interface-name:wlan9\n\n[device]\nwifi.scan-rand-mac-address=no\n' \
     > /etc/NetworkManager/conf.d/10-wifi-lab.conf
 
 # Set Chromium as default browser (with --no-sandbox for root in container)
@@ -93,6 +156,17 @@ RUN REAL=$(which airmon-ng) && \
 # Generate WEP key wordlist (1000 random hex keys including the target)
 RUN mkdir -p /opt/wordlists && \
     python3 -c "import random; keys = set(['3344552211']); [keys.add(''.join(random.choices('0123456789abcdef', k=10))) for _ in range(1500) if len(keys) < 1000]; keys = list(keys); random.shuffle(keys); open('/opt/wordlists/wep-keys.txt', 'w').write('\n'.join(keys) + '\n')"
+
+# Generate enterprise password wordlist (includes target passwords)
+RUN python3 -c "\
+import random; \
+base = ['password','123456','Welcome1','Summer2025!','letmein','admin','corporate','P@ssw0rd', \
+'Company1','Secure123','Winter2024','Spring2025','Password1','qwerty123','iloveyou', \
+'trustno1','dragon','master','monkey','abc123','football','shadow','sunshine', \
+'princess','michael','superman','batman','access','hello','charlie']; \
+extras = [f'Pass{i:04d}' for i in range(200)]; \
+words = list(set(base + extras)); random.shuffle(words); \
+open('/opt/wordlists/enterprise-wordlist.txt', 'w').write('\n'.join(words) + '\n')"
 
 # Copy cheatsheet, WEP bruteforce script, and entrypoint
 COPY cheatsheet.txt /opt/cheatsheet.txt

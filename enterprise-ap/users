@@ -1,0 +1,10 @@
+# PEAP/MSCHAPv2 user — both with and without domain prefix
+jsmith  Cleartext-Password := "Welcome1"
+CORP\jsmith  Cleartext-Password := "Welcome1"
+
+# EAP-MD5 service account
+svc_wifi  Cleartext-Password := "Summer2025!"
+CORP\svc_wifi  Cleartext-Password := "Summer2025!"
+
+# Admin account (for brute-force scenario)
+admin  Cleartext-Password := "P@ssw0rd"
