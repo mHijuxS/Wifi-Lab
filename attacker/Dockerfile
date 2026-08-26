@@ -168,6 +168,38 @@ extras = [f'Pass{i:04d}' for i in range(200)]; \
 words = list(set(base + extras)); random.shuffle(words); \
 open('/opt/wordlists/enterprise-wordlist.txt', 'w').write('\n'.join(words) + '\n')"
 
+# Install wacker (SAE online brute-force tool)
+# Wacker ships its own patched wpa_supplicant for SAE auth attempts
+RUN git clone --depth 1 https://github.com/blunderbuss-wctf/wacker.git /opt/wacker && \
+    cd /opt/wacker && \
+    chmod +x wacker.py && \
+    printf '#!/bin/bash\nexec python3 /opt/wacker/wacker.py "$@"\n' > /usr/local/bin/wacker && \
+    chmod +x /usr/local/bin/wacker
+
+# Install wifi-framework (SAE DoS / testing framework)
+RUN git clone --depth 1 https://github.com/niccokunzmann/wifi-framework.git /opt/wifi-framework 2>/dev/null || \
+    git clone --depth 1 https://github.com/vanhoefm/wifi-framework.git /opt/wifi-framework 2>/dev/null || \
+    mkdir -p /opt/wifi-framework
+
+# Install eaphammer (Enterprise evil twin + ESSID stripping)
+RUN git clone --depth 1 https://github.com/s0lst1c3/eaphammer.git /opt/eaphammer && \
+    cd /opt/eaphammer && \
+    pip3 install --no-cache-dir -r pip.req 2>/dev/null || true && \
+    chmod +x eaphammer 2>/dev/null || true
+
+# Generate WPA3 wordlist (includes target password among ~200 decoys)
+RUN python3 -c "\
+import random; \
+words = set(['Butterfly7!']); \
+bases = ['Password','Welcome','Summer','Winter','Spring','Autumn','Security','Company', \
+'Network','Wireless','Corporate','Admin','Access','Dragon','Monkey','Shadow','Master', \
+'Football','Baseball','Superman','Batman','Sunshine','Princess','Starlight','Thunder', \
+'Rainbow','Crystal','Diamond','Phoenix','Falcon','Galaxy','Neptune','Mercury','Jupiter']; \
+suffixes = ['1','2','3','!','7!','1!','2!','3!','123','2025','2024','2026']; \
+[words.add(b+s) for b in bases for s in suffixes if len(words) < 200]; \
+words = list(words); random.shuffle(words); \
+open('/opt/wordlists/wpa3-wordlist.txt', 'w').write('\n'.join(words) + '\n')"
+
 # Copy cheatsheet, WEP bruteforce script, and entrypoint
 COPY cheatsheet.txt /opt/cheatsheet.txt
 COPY wep-bruteforce.py /opt/wep-bruteforce.py

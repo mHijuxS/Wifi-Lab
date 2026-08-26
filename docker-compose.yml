@@ -14,7 +14,11 @@
 # phy(N+6)     → Enterprise Client (wlan1)
 # phy(N+7)     → EAP-TLS AP        (wlan0)
 # phy(N+8)     → EAP-TLS Client    (wlan1)
-# phy(N+9–18)  → Attacker          (wlan1–wlan10)
+# phy(N+9)     → SAE AP            (wlan0)
+# phy(N+10)    → SAE Client        (wlan1)
+# phy(N+11)    → OWE AP            (wlan0)
+# phy(N+12)    → OWE Client        (wlan1)
+# phy(N+13–22) → Attacker          (wlan1–wlan10)
 # =============================================================
 
 networks:
@@ -310,7 +314,127 @@ services:
     command: /bin/bash /start-client.sh
 
   # -----------------------------------------------------------
-  # 15. Attacker — your attack box with 10 wlan interfaces
+  # 15. SAE Access Point — WPA3-SAE Transition Mode
+  # -----------------------------------------------------------
+  sae-ap:
+    build:
+      context: ./sae-ap
+    container_name: wifi-lab-sae-ap
+    privileged: true
+    networks:
+      labnet:
+        ipv4_address: 172.30.0.15
+    volumes:
+      - ./sae-ap/hostapd.conf:/etc/hostapd/hostapd.conf:ro
+      - ./sae-ap/dnsmasq.conf:/etc/dnsmasq.conf:ro
+      - ./sae-ap/start-ap.sh:/start-ap.sh:ro
+    command: /bin/bash /start-ap.sh
+    healthcheck:
+      test: ["CMD-SHELL", "iw dev wlan0 info 2>/dev/null | grep -q 'type AP'"]
+      interval: 5s
+      timeout: 3s
+      retries: 60
+      start_period: 10s
+
+  # -----------------------------------------------------------
+  # 16. SAE Router Web — serves flag on SAE AP gateway
+  # -----------------------------------------------------------
+  sae-router-web:
+    build:
+      context: ./router-web
+    container_name: wifi-lab-sae-router-web
+    network_mode: "service:sae-ap"
+    depends_on:
+      sae-ap:
+        condition: service_healthy
+    environment:
+      - FLAG=FLAG{s4e_d0wngr4d3d_tr4ns1t10n}
+      - BIND_HOST=10.0.5.1
+    volumes:
+      - ./router-web/app.py:/app/app.py:ro
+      - ./router-web/templates:/app/templates:ro
+    command: python3 /app/app.py
+
+  # -----------------------------------------------------------
+  # 17. SAE Client — connects via SAE/WPA-PSK transition
+  # -----------------------------------------------------------
+  sae-client:
+    build:
+      context: ./sae-client
+    container_name: wifi-lab-sae-client
+    privileged: true
+    networks:
+      labnet:
+        ipv4_address: 172.30.0.24
+    depends_on:
+      sae-ap:
+        condition: service_healthy
+    volumes:
+      - ./sae-client/start-client.sh:/start-client.sh:ro
+    command: /bin/bash /start-client.sh
+
+  # -----------------------------------------------------------
+  # 18. OWE Access Point — OWE Transition Mode (Dual-BSS)
+  # -----------------------------------------------------------
+  owe-ap:
+    build:
+      context: ./owe-ap
+    container_name: wifi-lab-owe-ap
+    privileged: true
+    networks:
+      labnet:
+        ipv4_address: 172.30.0.16
+    volumes:
+      - ./owe-ap/hostapd.conf:/etc/hostapd/hostapd.conf:ro
+      - ./owe-ap/dnsmasq.conf:/etc/dnsmasq.conf:ro
+      - ./owe-ap/start-ap.sh:/start-ap.sh:ro
+    command: /bin/bash /start-ap.sh
+    healthcheck:
+      test: ["CMD-SHELL", "iw dev wlan0 info 2>/dev/null | grep -q 'type AP'"]
+      interval: 5s
+      timeout: 3s
+      retries: 60
+      start_period: 10s
+
+  # -----------------------------------------------------------
+  # 19. OWE Router Web — serves flag on OWE AP gateway
+  # -----------------------------------------------------------
+  owe-router-web:
+    build:
+      context: ./router-web
+    container_name: wifi-lab-owe-router-web
+    network_mode: "service:owe-ap"
+    depends_on:
+      owe-ap:
+        condition: service_healthy
+    environment:
+      - FLAG=FLAG{0w3_tr4ns1t10n_pwn3d}
+      - BIND_HOST=10.0.6.1
+    volumes:
+      - ./router-web/app.py:/app/app.py:ro
+      - ./router-web/templates:/app/templates:ro
+    command: python3 /app/app.py
+
+  # -----------------------------------------------------------
+  # 20. OWE Client — connects via OWE
+  # -----------------------------------------------------------
+  owe-client:
+    build:
+      context: ./owe-client
+    container_name: wifi-lab-owe-client
+    privileged: true
+    networks:
+      labnet:
+        ipv4_address: 172.30.0.25
+    depends_on:
+      owe-ap:
+        condition: service_healthy
+    volumes:
+      - ./owe-client/start-client.sh:/start-client.sh:ro
+    command: /bin/bash /start-client.sh
+
+  # -----------------------------------------------------------
+  # 21. Attacker — your attack box with 10 wlan interfaces
   # -----------------------------------------------------------
   attacker:
     build:

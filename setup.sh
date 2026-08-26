@@ -64,7 +64,7 @@ fi
 log_verbose "${GREEN}  [+] Module available.${NC}"
 
 # --- Snapshot existing phys before loading hwsim ---
-log_verbose "${YELLOW}[2/5] Loading mac80211_hwsim with 19 virtual radios...${NC}"
+log_verbose "${YELLOW}[2/5] Loading mac80211_hwsim with 23 virtual radios...${NC}"
 rmmod mac80211_hwsim 2>/dev/null || true
 sleep 1
 
@@ -72,7 +72,7 @@ sleep 1
 EXISTING_PHYS=$(ls /sys/class/ieee80211/ 2>/dev/null | sort -V)
 log_verbose "  Existing hardware phys: ${EXISTING_PHYS:-none}"
 
-modprobe mac80211_hwsim radios=19
+modprobe mac80211_hwsim radios=23
 sleep 2
 
 # Discover which phys are NEW (hwsim-created)
@@ -85,8 +85,8 @@ for phy in $ALL_PHYS; do
 done
 
 log_verbose "${GREEN}  [+] Created ${#HWSIM_PHYS[@]} virtual radios: ${HWSIM_PHYS[*]}${NC}"
-if [ "${#HWSIM_PHYS[@]}" -lt 19 ]; then
-    echo -e "${RED}[!] Expected 19 hwsim phys, got ${#HWSIM_PHYS[@]}.${NC}"
+if [ "${#HWSIM_PHYS[@]}" -lt 23 ]; then
+    echo -e "${RED}[!] Expected 23 hwsim phys, got ${#HWSIM_PHYS[@]}.${NC}"
     exit 1
 fi
 
@@ -102,7 +102,11 @@ rfkill unblock all 2>/dev/null || true
 # phy6  → Enterprise Client
 # phy7  → EAP-TLS AP
 # phy8  → EAP-TLS Client
-# phy9-18 → Attacker (10 interfaces)
+# phy9  → SAE AP
+# phy10 → SAE Client
+# phy11 → OWE AP
+# phy12 → OWE Client
+# phy13-22 → Attacker (10 interfaces)
 PHY_AP="${HWSIM_PHYS[0]}"
 PHY_CLIENT="${HWSIM_PHYS[1]}"
 PHY_WEP_AP="${HWSIM_PHYS[2]}"
@@ -112,7 +116,11 @@ PHY_ENTERPRISE_AP="${HWSIM_PHYS[5]}"
 PHY_ENTERPRISE_CLIENT="${HWSIM_PHYS[6]}"
 PHY_EAPTLS_AP="${HWSIM_PHYS[7]}"
 PHY_EAPTLS_CLIENT="${HWSIM_PHYS[8]}"
-PHYS_ATTACKER=("${HWSIM_PHYS[@]:9}")
+PHY_SAE_AP="${HWSIM_PHYS[9]}"
+PHY_SAE_CLIENT="${HWSIM_PHYS[10]}"
+PHY_OWE_AP="${HWSIM_PHYS[11]}"
+PHY_OWE_CLIENT="${HWSIM_PHYS[12]}"
+PHYS_ATTACKER=("${HWSIM_PHYS[@]:13}")
 log_verbose "  WPA2 AP phy:           $PHY_AP"
 log_verbose "  WPA2 Client phy:       $PHY_CLIENT"
 log_verbose "  WEP AP phy:            $PHY_WEP_AP"
@@ -122,6 +130,10 @@ log_verbose "  Enterprise AP phy:     $PHY_ENTERPRISE_AP"
 log_verbose "  Enterprise Client phy: $PHY_ENTERPRISE_CLIENT"
 log_verbose "  EAP-TLS AP phy:        $PHY_EAPTLS_AP"
 log_verbose "  EAP-TLS Client phy:    $PHY_EAPTLS_CLIENT"
+log_verbose "  SAE AP phy:            $PHY_SAE_AP"
+log_verbose "  SAE Client phy:        $PHY_SAE_CLIENT"
+log_verbose "  OWE AP phy:            $PHY_OWE_AP"
+log_verbose "  OWE Client phy:        $PHY_OWE_CLIENT"
 log_verbose "  Attacker phys:         ${PHYS_ATTACKER[*]}"
 
 # --- Create loot directory ---
@@ -141,7 +153,7 @@ echo -e "${GREEN}  [+] Build complete.${NC}"
 echo -e "${YELLOW}[2/4] Starting containers and moving phy devices...${NC}"
 
 # Stage 1: Start all APs and attacker (no deps, no healthcheck blocking)
-$COMPOSE up -d --no-deps ap wep-ap wps-ap enterprise-ap eaptls-ap attacker > /dev/null 2>&1
+$COMPOSE up -d --no-deps ap wep-ap wps-ap enterprise-ap eaptls-ap sae-ap owe-ap attacker > /dev/null 2>&1
 sleep 3
 
 # Get container PIDs
@@ -150,10 +162,13 @@ WEP_AP_PID=$(docker inspect -f '{{.State.Pid}}' wifi-lab-wep-ap)
 WPS_AP_PID=$(docker inspect -f '{{.State.Pid}}' wifi-lab-wps-ap)
 ENTERPRISE_AP_PID=$(docker inspect -f '{{.State.Pid}}' wifi-lab-enterprise-ap)
 EAPTLS_AP_PID=$(docker inspect -f '{{.State.Pid}}' wifi-lab-eaptls-ap)
+SAE_AP_PID=$(docker inspect -f '{{.State.Pid}}' wifi-lab-sae-ap)
+OWE_AP_PID=$(docker inspect -f '{{.State.Pid}}' wifi-lab-owe-ap)
 ATTACKER_PID=$(docker inspect -f '{{.State.Pid}}' wifi-lab-attacker)
 
 for name_pid in "AP:$AP_PID" "WEP AP:$WEP_AP_PID" "WPS AP:$WPS_AP_PID" \
                 "Enterprise AP:$ENTERPRISE_AP_PID" "EAP-TLS AP:$EAPTLS_AP_PID" \
+                "SAE AP:$SAE_AP_PID" "OWE AP:$OWE_AP_PID" \
                 "Attacker:$ATTACKER_PID"; do
     name="${name_pid%%:*}"
     pid="${name_pid##*:}"
@@ -179,6 +194,12 @@ iw phy "$PHY_ENTERPRISE_AP" set netns "$ENTERPRISE_AP_PID"
 
 log_verbose "  Moving $PHY_EAPTLS_AP → EAP-TLS AP (PID $EAPTLS_AP_PID)..."
 iw phy "$PHY_EAPTLS_AP" set netns "$EAPTLS_AP_PID"
+
+log_verbose "  Moving $PHY_SAE_AP → SAE AP (PID $SAE_AP_PID)..."
+iw phy "$PHY_SAE_AP" set netns "$SAE_AP_PID"
+
+log_verbose "  Moving $PHY_OWE_AP → OWE AP (PID $OWE_AP_PID)..."
+iw phy "$PHY_OWE_AP" set netns "$OWE_AP_PID"
 
 # Move attacker phys into attacker container
 for phy in "${PHYS_ATTACKER[@]}"; do
@@ -215,7 +236,7 @@ log_verbose "${GREEN}  [+] Remaining wlan interfaces on host: ${HOST_WLAN} (clie
 echo -e "${YELLOW}[3/4] Waiting for APs to start hostapd...${NC}"
 TIMEOUT=120
 ELAPSED=0
-AP_CONTAINERS=("wifi-lab-ap" "wifi-lab-wep-ap" "wifi-lab-wps-ap" "wifi-lab-enterprise-ap" "wifi-lab-eaptls-ap")
+AP_CONTAINERS=("wifi-lab-ap" "wifi-lab-wep-ap" "wifi-lab-wps-ap" "wifi-lab-enterprise-ap" "wifi-lab-eaptls-ap" "wifi-lab-sae-ap" "wifi-lab-owe-ap")
 while true; do
     ALL_HEALTHY=true
     for container in "${AP_CONTAINERS[@]}"; do
@@ -247,7 +268,8 @@ echo -e "${GREEN}  [+] All APs are healthy and broadcasting.${NC}"
 echo -e "${YELLOW}[4/4] Starting clients and router-webs...${NC}"
 $COMPOSE up -d client router-web wep-client wep-router-web \
     wps-router-web enterprise-client enterprise-router-web \
-    eaptls-client eaptls-router-web > /dev/null 2>&1
+    eaptls-client eaptls-router-web \
+    sae-client sae-router-web owe-client owe-router-web > /dev/null 2>&1
 sleep 3
 
 # Move phy1 → WPA2 Client
@@ -289,6 +311,26 @@ fi
 log_verbose "  EAP-TLS Client PID: $EAPTLS_CLIENT_PID"
 log_verbose "  Moving $PHY_EAPTLS_CLIENT → EAP-TLS Client..."
 iw phy "$PHY_EAPTLS_CLIENT" set netns "$EAPTLS_CLIENT_PID"
+
+# Move phy10 → SAE Client
+SAE_CLIENT_PID=$(docker inspect -f '{{.State.Pid}}' wifi-lab-sae-client)
+if [ -z "$SAE_CLIENT_PID" ] || [ "$SAE_CLIENT_PID" = "0" ]; then
+    echo -e "${RED}[!] SAE Client container is not running.${NC}"
+    exit 1
+fi
+log_verbose "  SAE Client PID:    $SAE_CLIENT_PID"
+log_verbose "  Moving $PHY_SAE_CLIENT → SAE Client..."
+iw phy "$PHY_SAE_CLIENT" set netns "$SAE_CLIENT_PID"
+
+# Move phy12 → OWE Client
+OWE_CLIENT_PID=$(docker inspect -f '{{.State.Pid}}' wifi-lab-owe-client)
+if [ -z "$OWE_CLIENT_PID" ] || [ "$OWE_CLIENT_PID" = "0" ]; then
+    echo -e "${RED}[!] OWE Client container is not running.${NC}"
+    exit 1
+fi
+log_verbose "  OWE Client PID:    $OWE_CLIENT_PID"
+log_verbose "  Moving $PHY_OWE_CLIENT → OWE Client..."
+iw phy "$PHY_OWE_CLIENT" set netns "$OWE_CLIENT_PID"
 
 log_verbose "${GREEN}  [+] All phy devices moved. Host network is clean.${NC}"
 HOST_WLAN=$(iw dev 2>/dev/null | grep -c "Interface wlan" || true)
@@ -332,6 +374,18 @@ echo -e "  ${CYAN}SSID:${NC}            CorpNet-CertAuth"
 echo -e "  ${CYAN}Security:${NC}        WPA-EAP (TLS)"
 echo -e "  ${CYAN}Channel:${NC}         1"
 echo -e "  ${CYAN}Router IP:${NC}       10.0.4.1"
+echo ""
+echo -e "  ${CYAN}--- Network 6 (WPA3-SAE) ---${NC}"
+echo -e "  ${CYAN}SSID:${NC}            CorpNet-WPA3"
+echo -e "  ${CYAN}Security:${NC}        WPA3-SAE Transition Mode"
+echo -e "  ${CYAN}Channel:${NC}         2"
+echo -e "  ${CYAN}Router IP:${NC}       10.0.5.1"
+echo ""
+echo -e "  ${CYAN}--- Network 7 (OWE) ---${NC}"
+echo -e "  ${CYAN}SSID:${NC}            CorpNet-Guest"
+echo -e "  ${CYAN}Security:${NC}        OWE Transition Mode (Dual-BSS)"
+echo -e "  ${CYAN}Channel:${NC}         7"
+echo -e "  ${CYAN}Router IP:${NC}       10.0.6.1"
 echo ""
 echo -e "  ${CYAN}Your interfaces:${NC} wlan1 — wlan10  (10 interfaces)"
 echo ""

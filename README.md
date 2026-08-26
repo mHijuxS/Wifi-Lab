@@ -8,7 +8,7 @@ Your host network stays **completely untouched** — all wireless interfaces are
 ```
 ┌──────────────────────────────────────────────────────────────────────┐
 │                        Linux Host Kernel                              │
-│                  mac80211_hwsim (19 radios)                            │
+│                  mac80211_hwsim (23 radios)                            │
 │                                                                       │
 │  setup.sh moves phy devices into container namespaces:                │
 │                                                                       │
@@ -21,7 +21,11 @@ Your host network stays **completely untouched** — all wireless interfaces are
 │  phy(N+6)        → Enterprise Client  (wlan1, PEAP/MSCHAPv2)          │
 │  phy(N+7)        → EAP-TLS AP         (wlan0, CorpNet-CertAuth, CH 1) │
 │  phy(N+8)        → EAP-TLS Client     (wlan1, cert-based auth)        │
-│  phy(N+9…N+18)   → Attacker Container (wlan1–wlan10)                  │
+│  phy(N+9)        → SAE AP             (wlan0, CorpNet-WPA3, CH 2)     │
+│  phy(N+10)       → SAE Client         (wlan1, SAE+WPA-PSK transition) │
+│  phy(N+11)       → OWE AP             (wlan0, CorpNet-Guest, CH 7)    │
+│  phy(N+12)       → OWE Client         (wlan1, OWE transition mode)    │
+│  phy(N+13…N+22)  → Attacker Container (wlan1–wlan10)                  │
 │                                                                       │
 │  After setup: 0 virtual interfaces remain on the host.                │
 │                                                                       │
@@ -35,6 +39,10 @@ Your host network stays **completely untouched** — all wireless interfaces are
 │    Enterprise Client:172.30.0.22                                      │
 │    EAP-TLS AP:       172.30.0.14  (WiFi: 10.0.4.1/24)                │
 │    EAP-TLS Client:   172.30.0.23                                      │
+│    SAE AP:           172.30.0.15  (WiFi: 10.0.5.1/24)                │
+│    SAE Client:       172.30.0.24                                      │
+│    OWE AP:           172.30.0.16  (WiFi: 10.0.6.1/24)                │
+│    OWE Client:       172.30.0.25                                      │
 │    Attacker:         172.30.0.100 (SSH + RDP + xfce4)                 │
 └──────────────────────────────────────────────────────────────────────┘
 ```
@@ -65,7 +73,7 @@ sudo ./setup.sh -v     # verbose output (phy assignments, PIDs, interface moves,
 ```
 
 This will:
-1. Load `mac80211_hwsim` with 19 virtual radios
+1. Load `mac80211_hwsim` with 23 virtual radios
 2. Build all Docker containers
 3. Move phy devices into container namespaces (host network untouched)
 4. Start all APs, clients, router web panels, and attacker
@@ -111,6 +119,19 @@ xfreerdp3 /v:172.30.0.100 /u:root /p:toor /cert:ignore
 | **EAP Downgrade** | Force GTC instead of MSCHAPv2 → capture plaintext password |
 | **PEAP Relay** | Relay authentication via wpa_sycophant |
 
+### Network 6: CorpNet-WPA3 (WPA3-SAE Transition) — Advanced
+| Attack | Description |
+|--------|-------------|
+| **SAE Downgrade** | Force client from SAE to WPA2-PSK via rogue AP → crack offline |
+| **SAE Online Brute-force** | wacker tool does live SAE auth attempts with wordlist |
+| **SAE Collider Evil Twin** | BSSID collision + open rogue AP → captive portal |
+
+### Network 7: CorpNet-Guest (OWE Transition) — Advanced
+| Attack | Description |
+|--------|-------------|
+| **OWE Evil Twin** | Clone open transition BSS → serve captive portal |
+| **OWE Transition Mode** | Clone both OWE + Open BSSIDs → intercept clients |
+
 ## Interface Modes Available
 
 All 10 attacker interfaces support:
@@ -141,7 +162,11 @@ sudo ./teardown.sh
 | `enterprise-client/` | Enterprise client (PEAP/MSCHAPv2, no CA validation) |
 | `eaptls-ap/` | EAP-TLS AP (hostapd + FreeRADIUS, SSID: CorpNet-CertAuth) |
 | `eaptls-client/` | EAP-TLS client (cert auth, no CA validation) |
+| `sae-ap/` | WPA3-SAE AP (hostapd + dnsmasq, SSID: CorpNet-WPA3, SAE transition mode) |
+| `sae-client/` | SAE client (SAE + WPA-PSK, MFP optional — downgrade vulnerable) |
+| `owe-ap/` | OWE AP (hostapd + dnsmasq, SSID: CorpNet-Guest, OWE transition dual-BSS) |
+| `owe-client/` | OWE client (OWE transition mode) |
 | `router-web/` | Flask admin panel serving flags (shared by all networks) |
-| `attacker/` | Kali attack box (aircrack-ng, hashcat, hostapd-mana, asleap, etc.) |
+| `attacker/` | Kali attack box (aircrack-ng, hashcat, hostapd-mana, wacker, eaphammer, etc.) |
 | `scripts/` | Automated reference solutions for each attack (spoilers!) |
 | `loot/` | Shared volume for captures and cracked data |
